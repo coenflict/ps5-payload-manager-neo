@@ -748,6 +748,13 @@ static int slot_write_meta_unlocked(const char *slot_dir, const SlotMeta *meta) 
             json_escape_checked(&jb, meta->version, ver_e, sizeof(ver_e));
             json_escape_checked(&jb, meta->checksum, csum_e, sizeof(csum_e));
             json_append(&jb, ",\n  \"version\": \"%s\",\n  \"checksum\": \"%s\"", ver_e, csum_e);
+            /* Which release this build came from, when it came from one. */
+            if (meta->url[0] || meta->last_update[0]) {
+                char url_e[6 * 1024], lup_e[6 * 64];
+                json_escape_checked(&jb, meta->url, url_e, sizeof(url_e));
+                json_escape_checked(&jb, meta->last_update, lup_e, sizeof(lup_e));
+                json_append(&jb, ",\n  \"last_update\": \"%s\",\n  \"url\": \"%s\"", lup_e, url_e);
+            }
         }
     }
 

@@ -27,7 +27,8 @@ SRCS := src/main.c src/http_server.c src/config.c src/log_server.c \
         src/app_installer.c src/history_mgr.c src/slot.c \
         src/upstream.c src/updater.c src/boot_guard.c src/channel.c \
         src/shell_ui.c src/payload_api.c src/payload_api_errors.c src/update_rules.c \
-        src/dns_fallback.c src/dns_fallback_ps5.c src/firmware.c src/firmware_ps5.c src/unzip.c
+        src/dns_fallback.c src/dns_fallback_ps5.c src/firmware.c src/firmware_ps5.c src/unzip.c \
+        src/github_install.c
 OBJS := $(SRCS:.c=.o)
 ELF  := pldmgr.elf
 
@@ -70,6 +71,8 @@ test-host:
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_updater_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_boot_guard_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_firmware_tests.py
+	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_unzip_tests.py
+	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_github_install_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_storage_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_autoload_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_launcher_tests.py

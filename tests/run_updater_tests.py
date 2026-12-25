@@ -216,6 +216,43 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-updater-') as temp:
     sample.write_text('{"message":"Not Found"}')
     check(run('select', sample, '*').stdout.split()[0] == '-1')
 
+    for first, second, expected in [
+        ('2026-12-23T18:04:11Z', '2026-12-23T18:04:10Z', '1'), ('2026-12-23T18:04:11Z', '2026-12-23T19:04:11+01:00', '0'),
+        ('2026-12-23T23:30:00-02:00', '2026-12-24T01:00:00Z', '1'), ('2026-12-23T18:04:11.5Z', '2026-12-23T18:04:11Z', '0'),
+        ('', '2026-12-23T18:04:11Z', '-1'), ('', '', '0'), ('yesterday', '1999-01-01T00:00:00Z', '-1')]:
+        check(run('time', first, second).stdout.strip() == expected, (first, second))
+
+    # ── Inspecting a repository before installing from it ─────
+    inspect_api = '/gh/repos/Some-One/kstuff-fork/releases?per_page=20'
+    asset = lambda name, **extra: {'name': name, 'browser_download_url': BASE + '/x/' + name, **extra}
+    server.route(inspect_api, [
+        {'tag_name': 'v9.9', 'draft': True, 'prerelease': False, 'published_at': None, 'assets': [asset('kstuff.elf')]},
+        {'tag_name': 'v0.3', 'draft': False, 'prerelease': False, 'published_at': '2026-12-25T01:00:00Z', 'assets': [asset('source.tar.gz')]},
+        {'tag_name': 'v0.2-rc1', 'draft': False, 'prerelease': True, 'published_at': '2026-12-24T23:00:00Z', 'assets': [asset('kstuff.elf')]},
+        {'tag_name': 'v0.1.2', 'draft': False, 'prerelease': False, 'published_at': '2026-12-24T12:30:00Z', 'name': 'ElKerninoStuff',
+         'body': 'Hello\r\nSupports PS5 firmware 14.00-14.23\r\n',
+         'assets': [asset('kstuff.elf', size=2071064, digest='sha256:' + 'AB' * 32), asset('kstuff.zip', digest=None),
+                    asset('notes.txt'), {'name': 'broken.elf'}, asset('raw.bin', size=5)]},
+        {'tag_name': 'v0.9', 'draft': False, 'prerelease': False, 'published_at': '2026-11-01T00:00:00Z', 'assets': [asset('kstuff.elf')]}])
+    out = run('inspect', 'https://github.com/Some-One/kstuff-fork').stdout.strip().split('|')
+    check(out == ['0', '', 'v0.1.2', '2026-12-24T12:30:00Z', '0', '1400-1423', 'kstuff.elf,2071064,' + 'ab' * 32,
+                  'kstuff.zip,0,-', 'raw.bin,5,-'], out)
+    out = run('inspect', 'Some-One/kstuff-fork', 'pre').stdout.strip().split('|')
+    check(out[:6] == ['0', '', 'v0.2-rc1', '2026-12-24T23:00:00Z', '1', '0-0'], out)
+    check(server.count(inspect_api) == 1, 'inspecting twice within a minute asks GitHub once')
+    for repo, body, status_code, expected in [
+        ('only/pre', [{'tag_name': 'v1-beta', 'assets': [asset('a.elf')]}], 200, 'only has prereleases'),
+        ('no/files', [{'tag_name': 'v1', 'assets': [asset('a.txt')]}], 200, 'has no release with'),
+        ('bad/json', b'[{"tag_name": "v1", ', 200, 'malformed release data'), ('bad/shape', {'message': 'x'}, 200, 'malformed release data'),
+        ('no/repo', {'message': 'Not Found'}, 404, 'no/repo was not found'), ('ill/server', b'oops', 500, 'HTTP 500')]:
+        server.route(f'/gh/repos/{repo}/releases?per_page=20', body, status=status_code)
+        out = run('inspect', repo).stdout.strip().split('|')
+        check(out[0] != '0' and expected in out[1] and not out[2] and len(out) == 6, (repo, out))
+    out = run('inspect', 'nonsense').stdout.strip().split('|')
+    check(out[0] == '-1' and 'owner/repo' in out[1], out)
+    for cached in (data / 'upstream').glob('*'):
+        cached.unlink()
+
     # ── Fixture world ─────────────────────────────────────────
     K = {v: elf(f'kstuff {v}'.encode()) for v in ['v1.11', 'v1.12', 'v1.13', 'v1.14', 'v2.0', 'v2.1']}
     SMP16, SMP17 = elf(b'smp 1.6'), elf(b'smp 1.7')

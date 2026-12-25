@@ -240,6 +240,26 @@ int updater_skip_version(const char *slot_key, const char *version) {
     return rc;
 }
 
+int updater_pinned_slots(const char *repo, UpdaterPin **out, size_t *count) {
+    UpstreamSpec want = {0};
+    *out = NULL; *count = 0;
+    if (upstream_parse_repo(repo, &want)) return -1;
+    Settings s;
+    load_settings(&s);
+    UpdaterPin *pins = calloc(s.count ? s.count : 1, sizeof(*pins));
+    for (size_t i = 0; pins && i < s.count; i++) {
+        const Prefs *p = &s.prefs[i];
+        UpstreamSpec spec = {0};
+        if (!p->repo[0] || upstream_parse_repo(p->repo, &spec) || spec.kind != want.kind || strcasecmp(spec.base, want.base) ||
+            strcasecmp(spec.owner, want.owner) || strcasecmp(spec.repo, want.repo)) continue;
+        snprintf(pins[*count].slot, sizeof(pins->slot), "%s", p->slot);
+        snprintf(pins[(*count)++].asset, sizeof(pins->asset), "%s", p->asset);
+    }
+    free_settings(&s);
+    *out = pins;
+    return pins ? 0 : -1;
+}
+
 /* ── Pass state ───────────────────────────────────────────── */
 
 typedef struct {
@@ -346,7 +366,7 @@ static void read_autoload_entries(EntryList *list) {
 
 /* PS5 payloads are x86-64 little-endian ELF64 files; .bin payloads may be raw
  * images, but are never accepted as an HTML or JSON error document. */
-static int payload_file_sane(const char *path, const char *filename) {
+int payload_file_sane(const char *path, const char *filename) {
     unsigned char header[64] = {0};
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
@@ -509,7 +529,7 @@ static void decide(const SlotMeta *meta, const Prefs *p, const RepoPayload *cata
                 snprintf(up.version, sizeof(up.version), "%s", release.tag);
                 snprintf(up.url, sizeof(up.url), "%s", release.asset_url);
                 snprintf(up.sha256, sizeof(up.sha256), "%s", release.sha256);
-                snprintf(up.published, sizeof(up.published), "%s", release.published);
+                snprintf(up.published, sizeof(up.published), "%.10s", release.published);
                 snprintf(up.source, sizeof(up.source), "upstream");
                 upstream_filename(catalog ? catalog->name : meta->name[0] ? meta->name : meta->slot_key + (meta->slot_key[0] == 'r' ? 5 : 6),
                                   &release, up.filename, sizeof(up.filename));
@@ -1040,6 +1060,35 @@ size_t updater_status_json(char *buf, size_t size) {
     free_settings(&settings);
     slot_free_all(slots);
     return jb.error ? 0 : jb.pos;
+}
+
+int updater_pin_slot(const char *slot_key, const char *repo, const char *asset, bool prerelease) {
+    UpstreamSpec spec = {0};
+    if (!slot_key_valid(slot_key) || !repo || strlen(repo) >= sizeof(((Prefs *)0)->repo) || upstream_parse_repo(repo, &spec) ||
+        !asset || strlen(asset) >= sizeof(((Prefs *)0)->asset) || strchr(asset, '/') || !text_valid(asset)) return -1;
+    pthread_mutex_lock(&settings_mutex);
+    Settings s;
+    load_settings_unlocked(&s);
+    Prefs *p = add_prefs(&s, slot_key);
+    int rc = -1;
+    if (p) {
+        snprintf(p->repo, sizeof(p->repo), "%s", repo);
+        snprintf(p->asset, sizeof(p->asset), "%s", asset);
+        p->prerelease = prerelease; p->skip[0] = 0;
+        rc = save_settings_unlocked(&s);
+    }
+    free_settings(&s);
+    pthread_mutex_unlock(&settings_mutex);
+    /* What the last pass found is about the build and source from before. */
+    pthread_mutex_lock(&state_mutex);
+    Item *item = rc ? NULL : find_item_locked(slot_key);
+    if (item) {
+        item->has_candidate = 0;
+        snprintf(item->state, sizeof(item->state), "current");
+        item->message[0] = 0;
+    }
+    pthread_mutex_unlock(&state_mutex);
+    return rc;
 }
 
 int updater_check_now(void) { return start_pass(0, 1); }

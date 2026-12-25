@@ -29,6 +29,7 @@
 #include "slot.h"
 #include "json_helpers.h"
 #include "updater.h"
+#include "github_install.h"
 #include "payload_api.h"
 
 #include "assets_index_html.h"
@@ -82,7 +83,8 @@ static int is_mutation_route(const char *url) {
         ROUTE_SET_CONFIG, ROUTE_ABORT, ROUTE_AUTOLOAD_CLEAR, ROUTE_REPO_REFRESH,
         ROUTE_REPO_INSTALL, ROUTE_SOURCES_SET, ROUTE_SOURCES_ADD,
         ROUTE_SOURCES_REMOVE, ROUTE_REPO_CACHE_CLEAR, ROUTE_USB_MOVE_PERFORM, ROUTE_PROCESS_KILL,
-        ROUTE_UPDATES_CHECK, ROUTE_UPDATES_APPLY, ROUTE_UPDATES_ROLLBACK, ROUTE_UPDATES_SETTINGS };
+        ROUTE_UPDATES_CHECK, ROUTE_UPDATES_APPLY, ROUTE_UPDATES_ROLLBACK, ROUTE_UPDATES_SETTINGS,
+        ROUTE_GITHUB_INSTALL };
     for (size_t i = 0; i < sizeof(routes)/sizeof(routes[0]); i++)
         if (!strcmp(url, routes[i])) return 1;
     return !strncmp(url, ROUTE_LOAD_PAYLOAD, strlen(ROUTE_LOAD_PAYLOAD));
@@ -228,6 +230,20 @@ static int alloc_response_buffer_small(char **out) {
     return alloc_response_buffer_sized(out, SMALL_RESPONSE_BUFFER_SIZE);
 }
 
+/* repo comes from the query (inspect) or, as JSON, from the body (install). */
+static enum MHD_Result handle_github(struct MHD_Connection *conn, const char *install) {
+    char *body;
+    if (!alloc_response_buffer_small(&body)) return send_out_of_memory(conn);
+    int rc;
+    if (install) rc = github_install_json(install, body, SMALL_RESPONSE_BUFFER_SIZE);
+    else {
+        const char *prerelease = MHD_lookup_connection_value(conn, MHD_GET_ARGUMENT_KIND, "prerelease");
+        rc = github_inspect_json(MHD_lookup_connection_value(conn, MHD_GET_ARGUMENT_KIND, "repo"),
+                                 prerelease && !strcmp(prerelease, "1"), body, SMALL_RESPONSE_BUFFER_SIZE);
+    }
+    return send_api_body(conn, rc == 0 ? MHD_HTTP_OK : MHD_HTTP_BAD_REQUEST, body, NULL);
+}
+
 static int is_safe_filename(const char *name) {
     if (!name || name[0] == '\0') return 0;
     if (strstr(name, "/") || strstr(name, "..")) return 0;
@@ -272,7 +288,7 @@ struct UploadStatus {
     char mode[32];
 };
 
-enum RequestKind { REQUEST_CONFIG, REQUEST_SOURCES, REQUEST_UPDATES, REQUEST_UPLOAD, REQUEST_ACTION };
+enum RequestKind { REQUEST_CONFIG, REQUEST_SOURCES, REQUEST_UPDATES, REQUEST_GITHUB, REQUEST_UPLOAD, REQUEST_ACTION };
 
 struct RequestContext {
     enum RequestKind kind;
@@ -535,6 +551,7 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
         int config = strcmp(url, ROUTE_SET_CONFIG) == 0 && strcmp(method, "POST") == 0;
         int sources = strcmp(url, ROUTE_SOURCES_SET) == 0 && strcmp(method, "POST") == 0;
         int updates = strcmp(url, ROUTE_UPDATES_SETTINGS) == 0 && strcmp(method, "POST") == 0;
+        int github = strcmp(url, ROUTE_GITHUB_INSTALL) == 0;
         if (upload || config || sources || updates || mutation) {
             struct RequestContext *request = malloc(sizeof(*request));
             if (!request) {
@@ -543,7 +560,7 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
             }
             memset(request, 0, sizeof(*request));
             request->kind = upload ? REQUEST_UPLOAD : config ? REQUEST_CONFIG : sources ? REQUEST_SOURCES :
-                            updates ? REQUEST_UPDATES : REQUEST_ACTION;
+                            updates ? REQUEST_UPDATES : github ? REQUEST_GITHUB : REQUEST_ACTION;
             *con_cls = request;
             unsigned int error;
             if (upload) {
@@ -590,6 +607,11 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
             }
             if (!post->size)
                 return finish_request_error(conn, request, MHD_HTTP_BAD_REQUEST);
+            if (request->kind == REQUEST_GITHUB) {
+                request->finished = 1;
+                pldmgr_log("[PLDMGR] Request: %s %s\n", method, url);
+                return handle_github(conn, post->data);
+            }
             int rc = request->kind == REQUEST_CONFIG ? config_handle_set_json(post->data)
                    : request->kind == REQUEST_UPDATES ? updater_settings_json(post->data)
                    : sources_save(post->data, post->size);
@@ -914,6 +936,8 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
         resp = create_buffer_response(len, (void *)resp_buf, MHD_RESPMEM_MUST_FREE);
         add_response_header(resp, "Content-Type", "application/json");
         add_response_header(resp, "Cache-Control", "no-store");
+    } else if (strcmp(url, ROUTE_GITHUB_INSPECT) == 0) {
+        return handle_github(conn, NULL);
     } else if (strcmp(url, ROUTE_UPDATES_CHECK) == 0) {
         int rc = updater_check_now();
         const char *body = rc == 0 ? "{\"ok\":true,\"started\":true}" : rc == 1 ? "{\"ok\":true,\"started\":false}" : "{\"ok\":false}";
