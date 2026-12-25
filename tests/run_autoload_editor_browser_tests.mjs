@@ -214,14 +214,14 @@ try {
       assert.equal(await evaluate(`document.querySelector('[data-payload-index="0"]').textContent.includes('demo')`), true)
       assert.equal(await evaluate(`document.body.textContent.includes('@bbabc123')`), false, 'raw repository slot hash flashed before metadata arrived')
       await evaluate(`window.editor.itemsLoading(false)`)
-      assert.equal(await evaluate(`!!document.querySelector('[data-payload-index="0"] .lucide-package')`), false)
+      assert.equal(await evaluate(`!!document.querySelector('[data-payload-index="0"] [data-icon-fallback]')`), false)
       assert.equal(await hasButton('Abort Autoload'), true, 'metadata fetch hid the abort control')
       assert.equal(await evaluate(`document.querySelector('.text-8xl')?.textContent`), '5')
       holdIcons = false
       for (const response of pendingIcons.splice(0)) { response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(iconCatalog)) }
       await eventually(() => evaluate(`document.querySelector('[data-payload-index="0"] img')?.naturalWidth > 0`), 'resolved metadata did not replace the placeholder')
       assert.equal(await evaluate(`document.querySelectorAll('[data-icon-pending]').length`), 0)
-      assert.equal(await evaluate(`!!document.querySelector('[data-payload-index="1"] .lucide-package')`), true, 'payload without an icon lost its fallback')
+      assert.equal(await evaluate(`!!document.querySelector('[data-payload-index="1"] [data-icon-fallback]')`), true, 'payload without an icon lost its fallback')
       await evaluate(`window.editor.status({state:'countdown',remaining:0,delay:0,list:'a,b',total:2,done:0})`)
       await wait(50)
       const finiteSVG = () => evaluate(`Array.from(document.querySelectorAll('circle[stroke-dashoffset]')).every(c => Number.isFinite(Number(c.getAttribute('stroke-dashoffset'))) && Number(c.getAttribute('stroke-dashoffset')) >= 0 && Number(c.getAttribute('stroke-dashoffset')) <= 628)`)
@@ -368,18 +368,20 @@ try {
       // Full App under StrictMode: favorite saves serialize and stale config reads cannot replace edits.
       stored = { ...stored, FAVORITES: '' }; holdStatus = true
       await evaluate(`window.editor.show('app'); window.editor.mount(true)`)
-      await eventually(() => evaluate(`Array.from(document.querySelectorAll('button')).some(b => b.title === 'Edit Favorites')`), 'App did not render')
-      try { await eventually(() => evaluate(`document.body.textContent.toLowerCase().includes('next')`), 'App payloads did not load') }
+      await eventually(() => evaluate(`Array.from(document.querySelectorAll('button')).some(b => b.title === 'Edit favorites')`), 'App did not render')
+      try { await eventually(() => evaluate(`!!document.querySelector('[data-payload-tile="next" i]')`), 'App payloads did not load') }
       catch (error) { throw new Error(error.message + ': ' + JSON.stringify({ requests, page: await evaluate(`({text:document.body.textContent,errors:window.__unhandledErrors})`) })) }
-      await click('Edit Favorites')
-      const clickCard = name => evaluate(`Array.from(document.querySelectorAll('.glass-card > button')).find(b => b.textContent.toLowerCase().includes(${JSON.stringify(name.toLowerCase())})).click()`)
-      // The launch/toggle button must cover the visual card padding on every side.
-      const nextCard = `Array.from(document.querySelectorAll('.glass-card')).find(card => card.querySelector('button')?.textContent.toLowerCase().includes('next'))`
-      let box = await evaluate(`(() => {const r=${nextCard}.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})()`)
+      await click('Edit favorites')
+      const clickCard = name => evaluate(`Array.from(document.querySelectorAll('[data-payload-tile] > button')).find(b => b.parentNode.dataset.payloadTile.toLowerCase() === ${JSON.stringify(name.toLowerCase())}).click()`)
+      // The launch/toggle button must cover the visual tile on every side; the move buttons sit below it, not on it.
+      const nextCard = `document.querySelector('[data-payload-tile="next" i]')`
+      const nextFace = `${nextCard}.querySelector('button')`
+      assert.deepEqual(await evaluate(`(() => {const c=${nextCard}.getBoundingClientRect(), r=${nextFace}.getBoundingClientRect();return [r.left-c.left,r.top-c.top,c.right-r.right,c.bottom-r.bottom].map(Math.round)})()`), [0, 0, 0, 0], 'tile is larger than its button')
+      let box = await evaluate(`(() => {const r=${nextFace}.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})()`)
       await rpc('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x + box.width / 2, y: box.y + box.height / 2 }, sessionId)
       await wait(300)
       for (const side of ['left', 'right', 'top', 'bottom']) {
-        box = await evaluate(`(() => {const r=${nextCard}.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})()`)
+        box = await evaluate(`(() => {const r=${nextFace}.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})()`)
         const x = box.x + (side === 'left' ? 3 : side === 'right' ? box.width - 3 : box.width / 2)
         const y = box.y + (side === 'top' ? 3 : side === 'bottom' ? box.height - 3 : box.height / 2)
         assert.equal(await evaluate(`document.elementFromPoint(${x},${y})?.closest('button') === ${nextCard}.querySelector('button')`), true, `${side} card padding was not clickable`)
@@ -396,7 +398,7 @@ try {
       assert.equal(pendingSaves[0].update.FAVORITES, 'local/next,local/kept-a,local/kept-b')
       releaseSave(); await wait(50)
       assert.equal(await evaluate(`document.querySelector('button button') === null`), true, 'payload controls are nested buttons')
-      await evaluate(`Array.from(document.querySelectorAll('.glass-card')).find(card => card.querySelector('button')?.textContent.toLowerCase().includes('next')).querySelector('button[aria-label="Move Right"]').click()`)
+      await evaluate(`${nextCard}.querySelector('button[aria-label="Move right"]').click()`)
       await eventually(() => pendingSaves.length === 1, 'favorite move did not save')
       assert.equal(pendingSaves[0].update.FAVORITES, 'local/kept-a,local/next,local/kept-b', 'move also toggled the favorite')
       releaseSave(); await wait(50)
@@ -404,8 +406,8 @@ try {
       await clickText('Autoload')
       await eventually(() => pendingAppConfigs.length > 0, 'delayed App config fetch did not start')
       await clickText('Dashboard')
-      await eventually(() => evaluate(`document.body.textContent.toLowerCase().includes('next')`), 'dashboard did not return')
-      if (!(await evaluate(`Array.from(document.querySelectorAll('button[title="Edit Favorites"]')).some(b => b.className.includes('bg-yellow-400'))`))) await click('Edit Favorites')
+      await eventually(() => evaluate(`!!document.querySelector('[data-payload-tile="next" i]')`), 'dashboard did not return')
+      if (!(await evaluate(`!!document.querySelector('[data-dashboard-mode="favorites"]')`))) await click('Edit favorites')
       await clickCard('B')
       await eventually(() => pendingSaves.length === 1, 'favorite removal did not save')
       assert.equal(pendingSaves[0].update.FAVORITES, 'local/kept-a,local/next')
@@ -415,7 +417,8 @@ try {
       assert.equal(await evaluate(`localStorage.getItem('favoritePayloads')`), '["local/kept-a","local/next"]', 'stale config response replaced newer favorite edits')
 
       // Dashboard-only icon setting persists through navigation and keeps the card dimensions.
-      const cardMetrics = () => evaluate(`(() => {const card=${nextCard}, r=card.getBoundingClientRect();return {width:r.width,height:r.height,text:card.querySelector('button .flex-col').getBoundingClientRect().width}})()`)
+      const plainCard = `document.querySelector('[data-payload-tile="b" i]')` // 'Next' and 'A' are favorites, which are laid out around their icon
+      const cardMetrics = () => evaluate(`(() => {const card=${plainCard}, r=card.getBoundingClientRect();return {width:r.width,height:r.height,text:card.querySelector('[data-tile-text]').getBoundingClientRect().width}})()`)
       const withIcons = await cardMetrics()
       await clickText('Settings')
       await eventually(() => evaluate(`!!document.querySelector('button[role="switch"][aria-label="Dashboard Payload Icons"]')`), 'icon setting was not shown')
@@ -437,7 +440,7 @@ try {
       await evaluate(`document.querySelector('button[role="switch"][aria-label="Dashboard Payload Icons"]').click()`)
       await eventually(() => stored.SHOW_DASHBOARD_ICONS === false, 'icon setting did not save')
       await clickText('Dashboard')
-      await eventually(() => evaluate(`document.querySelectorAll('.glass-card .lucide-package, .glass-card img').length === 0`), 'dashboard icons stayed visible')
+      await eventually(() => evaluate(`document.querySelectorAll('[data-payload-tile] [data-icon-fallback], [data-payload-tile] img').length === 0`), 'dashboard icons stayed visible')
       const withoutIcons = await cardMetrics()
       assert.equal(withoutIcons.width, withIcons.width)
       assert.equal(withoutIcons.height, withIcons.height)

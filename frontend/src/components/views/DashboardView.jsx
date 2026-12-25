@@ -2,204 +2,104 @@ import React from 'react'
 import { Package, Star, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useRepository } from '../../contexts/RepositoryContext'
-import { cn, isPS5, parsePayloadName } from '../../utils/helpers'
-import { isOfficialSource } from '../../utils/payloadStatus'
+import { cn } from '../../utils/helpers'
+import { payloadMeta } from '../../utils/payloadMeta'
+import Button from '../ui/Button'
+import NextStart from '../ui/NextStart'
 import PayloadButton from '../ui/PayloadButton'
+import { EmptyState, PageHeader } from '../ui/Page'
+
+const GRID = 'grid gap-3 md:gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
 
 const DashboardView = ({
-  items, loading: itemsLoading, config, favorites, onToggleFavorite, onMoveFavorite, launchHistory, launchingKey,
-  onLaunch, onDelete, isFavoriteEditMode, setIsFavoriteEditMode, isManageMode, setIsManageMode, onOpenCatalog,
+  items, loading, config, favorites, onToggleFavorite, onMoveFavorite, launchHistory, launchingKey,
+  onLaunch, onDelete, isFavoriteEditMode, setIsFavoriteEditMode, isManageMode, setIsManageMode, onNavigate, onOpenCatalog,
 }) => {
   const { t } = useTranslation()
-  const { getRepoEntry, findRepoEntryById } = useRepository()
-  const itemMap = new Map()
-  for (const d of items) {
-    if (d && d.key) itemMap.set(d.key, d)
-  }
-  const activeFavoriteItems = favorites
-    .map(k => itemMap.get(k))
-    .filter(Boolean)
-  const activeFavoriteKeys = new Set(activeFavoriteItems.map(d => d.key))
-  const unfavorited = items.filter(d => !activeFavoriteKeys.has(d.key))
+  const repository = useRepository()
+  const mode = isFavoriteEditMode ? 'favorites' : isManageMode ? 'remove' : null
+  const byKey = new Map(items.filter(item => item?.key).map(item => [item.key, item]))
+  const favoriteItems = favorites.map(key => byKey.get(key)).filter(Boolean)
+  const favoriteKeys = new Set(favoriteItems.map(item => item.key))
+  const others = items.filter(item => !favoriteKeys.has(item.key))
 
-  // Extract translations to variables for i18next-parser compatibility
-  const txtFavorites = t("app.dashboard.favorites", "Favorites")
-  const txtOthers = t("app.dashboard.others", "Others")
+  const leaveMode = () => { setIsFavoriteEditMode(false); setIsManageMode(false) }
 
-  const gridCols = cn(
-    "grid gap-4 md:gap-6 transition-all",
-    isPS5 ? "grid-cols-3 xl:grid-cols-4" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
-  )
-  const makeCard = (item) => {
-    if (!item) return null
-    const itemObj = (typeof item === 'string')
-      ? (itemMap.get(item) || {
-          key: item,
-          slot: item,
-          path: item,
-          filename: item.split('/').pop(),
-          name: item.split('/').pop(),
-          kind: 'local',
-          isUsb: item.startsWith('/mnt/usb'),
-        })
-      : item
-
-    const isUsb = Boolean(itemObj.isUsb)
-    let displayName = itemObj.name || itemObj.filename || ''
-    let version = itemObj.version || null
-    let author = null
-    let icon = null
-    let sourceName = null
-    let repositoryName = null
-
-    if (isUsb) {
-      const parsed = parsePayloadName(itemObj.filename)
-      displayName = parsed.displayName
-      version = parsed.version
-    } else if (itemObj.kind === 'local') {
-      const parsed = parsePayloadName(itemObj.filename)
-      displayName = parsed.displayName
-      version = itemObj.version || parsed.version
-      sourceName = t("app.dashboard.other_source_badge", "Other Source")
-    } else {
-      const repoMeta = getRepoEntry(itemObj.source_url, itemObj.id) || findRepoEntryById(itemObj.id)
-      displayName = repoMeta?.name || itemObj.name || itemObj.id || itemObj.filename
-      version = itemObj.version || repoMeta?.version || null
-      author = repoMeta?.author || itemObj.author || null
-      icon = repoMeta?.icon || null
-      repositoryName = itemObj.source_name || repoMeta?.source_name || null
-      const isOfficial = isOfficialSource(repositoryName, itemObj.source_url || repoMeta?.source_url)
-      if (!isOfficial && (itemObj.hasDuplicateId || config.MULTI_SOURCES_ENABLED)) {
-        sourceName = repositoryName
-      }
+  const makeTile = item => {
+    const { name, version, icon, sourceName, foreign } = payloadMeta(item, repository, config.MULTI_SOURCES_ENABLED)
+    const source = foreign ? t("app.dashboard.other_source_badge", "Other source") : sourceName
+    const target = item.isUsb ? item.path : item.slot
+    const favoriteIndex = favorites.indexOf(item.key)
+    const choose = () => {
+      if (mode === 'remove') { if (!item.isUsb) onDelete(item.slot, name) }
+      else if (mode === 'favorites') onToggleFavorite(item.key)
+      else onLaunch(target, { name, path: item.path || item.filename, version, icon, sourceName: source })
     }
-
-    const pathProp = itemObj.isUsb ? itemObj.path : (itemObj.path || itemObj.filename || itemObj.slot || '')
-    const slotOrKey = itemObj.slot || itemObj.key || itemObj.path || ''
-    const favIndex = favorites.indexOf(itemObj.key)
-    const isFavorite = favIndex !== -1
-
     return (
       <PayloadButton
-        key={itemObj.key || slotOrKey}
-        path={pathProp}
-        itemKey={itemObj.key}
-        onClick={() => {
-          if (isManageMode) {
-            if (!isUsb) onDelete(itemObj.slot || slotOrKey, displayName)
-            return
-          }
-          if (isFavoriteEditMode) onToggleFavorite(itemObj.key)
-          else onLaunch(itemObj.isUsb ? itemObj.path : (itemObj.slot || slotOrKey), {
-            name: displayName, path: pathProp, version, icon,
-            sourceName,
-          })
-        }}
-        onDelete={() => onDelete(itemObj.slot || slotOrKey, displayName)}
-        isLoading={launchingKey !== null && launchingKey === (itemObj.isUsb ? itemObj.path : (itemObj.slot || slotOrKey))}
-        sourceName={sourceName}
-        version={version}
-        icon={icon}
+        key={item.key}
+        path={item.path || item.filename}
+        name={name} version={version} icon={icon} sourceName={source} isUsb={item.isUsb}
         showIcon={config.SHOW_DASHBOARD_ICONS !== false}
-        author={author}
-        displayName={displayName}
-        isFavorite={isFavorite}
-        isLaunched={launchHistory.includes(itemObj.key) || launchHistory.includes(itemObj.path)}
-        isEditMode={isFavoriteEditMode}
-        isManageMode={isManageMode}
-        onMoveFavorite={(dir) => onMoveFavorite(itemObj.key, dir)}
-        canMoveLeft={isFavorite && favIndex > 0}
-        canMoveRight={isFavorite && favIndex < favorites.length - 1}
+        large={favoriteIndex !== -1}
+        mode={mode}
+        isFavorite={favoriteIndex !== -1}
+        isLaunched={launchHistory.includes(item.key) || launchHistory.includes(item.path)}
+        isLoading={launchingKey !== null && launchingKey === target}
+        onClick={choose}
+        onMove={direction => onMoveFavorite(item.key, direction)}
+        canMoveLeft={favoriteIndex > 0}
+        canMoveRight={favoriteIndex !== -1 && favoriteIndex < favorites.length - 1}
       />
     )
   }
+
+  const title = { favorites: t("app.dashboard.editFavorites", "Edit favorites"), remove: t("app.dashboard.remove_mode", "Remove payloads") }[mode]
+    || t("app.dashboard.title", "Launch a payload")
+  const actions = mode ? <Button look="primary" onClick={leaveMode}>{t("app.dashboard.done", "Done")}</Button> : items.length > 0 && (
+    <>
+      <Button icon={Star} className="px-3.5 md:px-5" title={t("app.dashboard.editFavorites", "Edit favorites")} onClick={() => setIsFavoriteEditMode(true)}>{t("app.dashboard.editFavorites", "Edit favorites")}</Button>
+      <Button icon={Trash2} className="px-3.5 md:px-5" title={t("app.dashboard.remove_mode", "Remove payloads")} onClick={() => setIsManageMode(true)}>{t("app.dashboard.remove_mode", "Remove payloads")}</Button>
+    </>
+  )
+
   return (
-    <div className={cn(
-      "space-y-8 md:space-y-12 transition-all",
-      isFavoriteEditMode ? "-m-4 md:-m-6 p-4 md:p-6 border-2 border-yellow-400/50 bg-yellow-400/5 rounded-ps-2xl" :
-      isManageMode ? "-m-4 md:-m-6 p-4 md:p-6 border-2 border-red-500/50 bg-red-500/5 rounded-ps-2xl" : ""
-    )}>
-      <div className="flex items-center justify-between">
-        <h2 className={cn(
-          "text-4xl font-extrabold tracking-tight",
-          isFavoriteEditMode ? "text-yellow-400" : isManageMode ? "text-red-500" : "text-white"
-        )}>
-          {isFavoriteEditMode ? (
-            t("app.dashboard.editFavorites", "Edit Favorites")
-          ) : isManageMode ? (
-            t("app.dashboard.removePayload", "Remove Payload")
-          ) : (
-            <>{t("app.dashboard.title_1", "Launch")} <span className="text-ps-blue">{t("app.dashboard.title_2", "Payload")}</span></>
-          )}
-        </h2>
-        <div className="flex items-center space-x-3">
-          <button
-            onClick={() => { setIsManageMode(!isManageMode); setIsFavoriteEditMode(false); }}
-            className={cn(
-              "p-3 rounded-full transition-colors flex items-center justify-center",
-              isManageMode ? "bg-red-600/20 text-red-500" : "bg-white/5 text-zinc-400 hover:text-white hover:bg-white/10"
-            )}
-            title={t("app.dashboard.removePayload", "Remove Payload")}
-          >
-            <Trash2 className={cn("w-6 h-6", isManageMode && "text-red-500")} />
-          </button>
-          <button
-            onClick={() => { setIsFavoriteEditMode(!isFavoriteEditMode); setIsManageMode(false); }}
-            className={cn(
-              "p-3 rounded-full transition-colors flex items-center justify-center",
-              isFavoriteEditMode ? "bg-yellow-400/20 text-yellow-400" : "bg-white/5 text-zinc-400 hover:text-white hover:bg-white/10"
-            )}
-            title={t("app.dashboard.editFavorites", "Edit Favorites")}
-          >
-            <Star className={cn("w-6 h-6", isFavoriteEditMode && "fill-yellow-400")} />
-          </button>
-        </div>
-      </div>
-      {itemsLoading ? (
-        <div className={gridCols}>
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="glass-card p-6 rounded-ps-xl flex flex-col space-y-2 border-white/5">
-              <div className="h-7 w-40 bg-white/5 rounded-lg" />
-              <div className="h-3 w-20 bg-white/5 rounded-md opacity-50" />
+    <div data-dashboard-mode={mode || 'launch'}>
+      <PageHeader title={title} actions={actions}>
+        {mode === 'favorites' && t("app.dashboard.edit_hint", "Choose a payload to add or remove it. Favorites come first and are larger.")}
+        {mode === 'remove' && t("app.dashboard.remove_hint", "Choose the payload to remove. Nothing is deleted until you confirm it.")}
+      </PageHeader>
+      {!mode && (loading || items.length > 0) && <NextStart items={items} itemsLoading={loading} config={config} onNavigate={onNavigate} />}
+
+      {items.length === 0 ? (loading ? (
+        <div className={GRID} role="status" aria-label={t("autoload_overlay.loading", "Loading payloads...")}>
+          {Array.from({ length: 8 }).map((_, i) => (
+            <div key={i} className="panel min-h-[6rem] px-4 flex items-center">
+              <span className="w-14 h-14 rounded-control bg-fill shrink-0" />
+              <span className="ml-4 h-5 w-2/5 rounded-md bg-fill" />
             </div>
           ))}
         </div>
-      ) : items.length === 0 ? (
-        <div className={gridCols}>
-          <div className="col-span-full py-20 border-2 border-dashed border-white/5 rounded-ps-xl flex flex-col items-center justify-center space-y-6 bg-white/[0.01]">
-            <Package className="w-16 h-16 text-white/10" />
-            <div className="text-center">
-              <p className="text-white font-extrabold tracking-tight text-2xl">{t("app.dashboard.empty.title", "Empty Library")}</p>
-              <p className="text-zinc-500 font-medium">{t("app.dashboard.empty.message", "Add payloads from the Cloud Hub to get started.")}</p>
-            </div>
-            <button onClick={() => { onOpenCatalog() }} className="px-8 py-3 bg-ps-blue text-white rounded-xl font-bold tracking-tight">{t("app.dashboard.empty.button", "Open Repository")}</button>
-          </div>
-        </div>
       ) : (
-        <div className="space-y-8 md:space-y-12">
-          {activeFavoriteItems.length > 0 && (
-            <div className="space-y-4">
-              <div className="flex items-center gap-3">
-                <Star className="w-5 h-5 text-yellow-400 fill-yellow-400" />
-                <span className="text-sm font-bold tracking-widest uppercase text-yellow-400">{txtFavorites}</span>
-              </div>
-              <div className={gridCols}>
-                {activeFavoriteItems.map(makeCard)}
-              </div>
-              <div className="border-t border-white/5 pt-8">
-                <p className="text-sm font-bold tracking-widest uppercase text-zinc-500 mb-4">{txtOthers}</p>
-                <div className={gridCols}>
-                  {unfavorited.map(makeCard)}
-                </div>
-              </div>
-            </div>
+        <EmptyState icon={Package} title={t("app.dashboard.empty.title", "No payloads yet")}
+          action={<Button look="primary" onClick={onOpenCatalog}>{t("app.dashboard.empty.button", "Get payloads")}</Button>}>
+          {t("app.dashboard.empty.message", "Install one from a repository or upload your own file.")}
+        </EmptyState>
+      )) : (
+        <>
+          {favoriteItems.length > 0 && (
+            <section className="mb-3 md:mb-4">
+              <h3 className="sr-only">{t("app.dashboard.favorites", "Favorites")}</h3>
+              <div className={cn(GRID, 'grid-cols-2')}>{favoriteItems.map(makeTile)}</div>
+            </section>
           )}
-          {activeFavoriteItems.length === 0 && (
-            <div className={gridCols}>
-              {items.map(makeCard)}
-            </div>
+          {others.length > 0 && (
+            <section>
+              <h3 className="sr-only">{favoriteItems.length ? t("app.dashboard.others", "Others") : t("autoload_overlay.payload_list", "Payload list")}</h3>
+              <div className={GRID}>{others.map(makeTile)}</div>
+            </section>
           )}
-        </div>
+        </>
       )}
     </div>
   )
