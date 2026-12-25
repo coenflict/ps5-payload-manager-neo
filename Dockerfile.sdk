@@ -27,8 +27,18 @@ RUN ln -s /usr/bin/clang-18 /usr/bin/clang && \
 # Set up environment
 WORKDIR /opt
 
-# Clone the SDK
-RUN git clone https://github.com/ps5-payload-dev/sdk.git ps5-payload-sdk-source
+# The SDK's startup code only knows the firmwares it was released for: on any
+# other one the ELF exits before main() without a word. So the exact commit is
+# part of the build. This is the only place that names it; override it with
+# --build-arg PS5_PAYLOAD_SDK_COMMIT=<full hash>. After moving it, extend
+# REQUIRED in tools/check_firmware_support.py with the firmwares it adds.
+# dfcd88c (2026-12-23) covers 1.00 up to 14.42; the v0.50 tag stops at 14.22.
+ARG PS5_PAYLOAD_SDK_COMMIT=dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0
+LABEL ps5-payload-sdk.commit=$PS5_PAYLOAD_SDK_COMMIT
+RUN git init -q ps5-payload-sdk-source && cd ps5-payload-sdk-source \
+    && git fetch -q --depth 1 https://github.com/ps5-payload-dev/sdk.git "$PS5_PAYLOAD_SDK_COMMIT" \
+    && git -c advice.detachedHead=false checkout -q FETCH_HEAD \
+    && test "$(git rev-parse HEAD)" = "$PS5_PAYLOAD_SDK_COMMIT"
 
 # Build and Install the SDK to /opt/ps5-payload-sdk
 WORKDIR /opt/ps5-payload-sdk-source
