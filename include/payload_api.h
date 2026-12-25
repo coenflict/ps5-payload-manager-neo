@@ -8,7 +8,7 @@
  * fields and error codes. Bump PAYLOAD_API_LEVEL with every addition. */
 
 #define PAYLOAD_API_PREFIX "/api/v1/"
-#define PAYLOAD_API_LEVEL 1
+#define PAYLOAD_API_LEVEL 2
 #define PAYLOAD_API_RESPONSE_SIZE 262144
 
 /* Each function writes a complete JSON body into out and returns the HTTP

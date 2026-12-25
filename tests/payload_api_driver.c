@@ -16,6 +16,7 @@
 #include "sha256.h"
 #include "slot.h"
 #include "sources.h"
+#include "install_stubs.h"
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL %s:%d: %s\n  last response: %s\n", \
     __FILE__, __LINE__, #x, out); exit(1); } } while (0)
@@ -81,6 +82,7 @@ static void sha_hex(const char *text, char hex[65]) {
 }
 
 /* Catalog with one "demo" entry (or none when version is NULL) plus "other". */
+static const char *catalog_extra = "";   /* more members of the "demo" entry */
 static void catalog(const char *source_url, const char *version, const char *bytes, int bad_checksum) {
     char payload_url[256], entry[2048] = "", checksum[65], other_sum[65];
     if (version) {
@@ -89,8 +91,8 @@ static void catalog(const char *source_url, const char *version, const char *byt
         sha_hex(bad_checksum ? "something else" : bytes, checksum);
         snprintf(entry, sizeof(entry),
                  "{\"id\":\"demo\",\"name\":\"Demo\",\"filename\":\"demo_%s.elf\",\"url\":\"%s\","
-                 "\"version\":\"%s\",\"last_update\":\"2026-11-29\",\"checksum\":\"%s\"},",
-                 version, payload_url, version, checksum);
+                 "\"version\":\"%s\",\"last_update\":\"2026-11-29\",\"checksum\":\"%s\"%s},",
+                 version, payload_url, version, checksum, catalog_extra);
     }
     serve("http://files.test/other.elf", "other bytes", 0);
     sha_hex("other bytes", other_sum);
@@ -125,9 +127,19 @@ static void configure_sources(int with_custom) {
 
 static void install(const char *source_url, const char *id, const char *mode) {
     char json[4096];
-    if (sources_repo_install(source_url, id, mode, NULL, json, sizeof(json)) || !strstr(json, "\"ok\":true")) {
+    if (sources_repo_install(source_url, id, mode, NULL, 0, json, sizeof(json)) || !strstr(json, "\"ok\":true")) {
         fprintf(stderr, "install %s from %s failed: %s\n", id, source_url, json); exit(1);
     }
+}
+
+/* A click in the UI; the response goes to out. */
+static int click(const char *source_url, const char *mode, const char *replace_slot, int force) {
+    return sources_repo_install(source_url, "demo", mode, replace_slot, force, out, sizeof(out));
+}
+static int payload_hits(void) {
+    int n = 0;
+    for (int i = 0; i < MAX_URLS; i++) if (strstr(net[i].url, "files.test")) n += net[i].hits;
+    return n;
 }
 
 static void installed_bytes(const char *key, const char *expected) {
@@ -161,6 +173,121 @@ static void reentrant_update(void) {
     CHECK(has("\"error\":\"busy\""));
 }
 
+static void expect_range(const char *members, int min, int max) {
+    char json[1024]; RepoPayload *items = NULL; size_t count = 0;
+    snprintf(json, sizeof(json), "[{\"name\":\"X\",\"filename\":\"x.elf\",\"url\":\"http://x.test/x.elf\"%s}]", members);
+    snprintf(out, sizeof(out), "%s", json);
+    CHECK(!parse_repository_payloads(json, &items, &count) && count == 1);
+    FirmwareRange range = repository_firmware(&items[0]);
+    snprintf(out, sizeof(out), "%s -> %d-%d", json, items[0].fw_min, items[0].fw_max);
+    CHECK(items[0].fw_min == min && items[0].fw_max == max && range.min == min && range.max == max && !range.partial);
+    free(items); checks++;
+}
+
+/* fw_min/fw_max, and the description when the catalog has neither. */
+static void firmware_fields(void) {
+    expect_range("", 0, 0);
+    expect_range(",\"fw_min\":100,\"fw_max\":1360", 100, 1360);
+    expect_range(",\"fw_max\":1360", 0, 1360);
+    expect_range(",\"fw_min\": 1423 ", 1423, 0);
+    expect_range(",\"fw_min\":\"100\",\"fw_max\":\"1360\"", 0, 0);
+    expect_range(",\"fw_min\":\"100\",\"fw_max\":1360", 0, 1360);
+    expect_range(",\"fw_min\":-100,\"fw_max\":13.60", 0, 0);
+    expect_range(",\"fw_min\":1,\"fw_max\":99999999999999999999", 0, 0);
+    expect_range(",\"fw_min\":null,\"fw_max\":[1360]", 0, 0);
+    expect_range(",\"fw_min\":1360,\"fw_max\":100", 0, 0);
+    expect_range(",\"description\":\"Kernel stuff (FW 1.00-13.60)\"", 100, 1360);
+    expect_range(",\"description\":\"Kernel stuff (FW 1.00-13.60)\",\"fw_min\":1400,\"fw_max\":1423", 1400, 1423);
+    expect_range(",\"description\":\"Kernel stuff (FW 1.00-13.60)\",\"fw_max\":\"1423\"", 100, 1360);
+    expect_range(",\"description\":\"Added support for FW 14.00-14.23\"", 0, 0);   /* partial */
+    expect_range(",\"description\":\"File manager\"", 0, 0);
+}
+
+/* The demo copy from the official source is installed at 1.0.4 here. */
+static void update_policy(void) {
+    char value[256];
+    SlotMeta previous;
+    /* What the UI shows and may do for a build that excludes this firmware */
+    catalog_extra = ",\"description\":\"Demo (FW 1.00-13.60)\"";
+    catalog(REPOSITORY_SOURCE_URL, "v1.1.0", "demo 1.1.0", 0);
+    age_cache(REPOSITORY_SOURCE_URL, REPOSITORY_REFRESH_INTERVAL_SEC + 5);
+    CHECK(sources_multi_repository_list_json(out, sizeof(out), 0));
+    CHECK(has("\"fw_min\":100,\"fw_max\":1360,\"fw\":\"incompatible\"")); CHECK(has("\"fw_min\":0,\"fw_max\":0,\"fw\":\"unknown\""));
+    stub_console = 1360; CHECK(sources_multi_repository_list_json(out, sizeof(out), 0)); CHECK(has("\"fw\":\"ok\""));
+    stub_console = 0; CHECK(sources_multi_repository_list_json(out, sizeof(out), 0)); CHECK(!has("\"fw\":\"ok\"") && !has("\"fw\":\"incompatible\""));
+    stub_console = 1423;
+
+    int before = payload_hits();
+    EXPECT(payload_api_status("demo", NULL, out, sizeof(out)), 200);
+    CHECK(has("\"latest_version\":\"v1.1.0\",\"update_available\":false,\"updatable\":false,\"reason\":\"held\""));
+    EXPECT(payload_api_update("demo", NULL, out, sizeof(out)), 409);
+    CHECK(has("\"error\":\"held\"")); CHECK(has("Not for this firmware")); CHECK(gate_unattended);
+    CHECK(click(NULL, NULL, NULL, 0)); CHECK(has("\"ok\":false,\"blocked\":\"incompatible\"")); CHECK(!gate_unattended);
+    installed_bytes(official_key, "demo 1.0.4");
+
+    /* First install: refused, then forced */
+    CHECK(!slot_delete(official_key));
+    CHECK(click(NULL, NULL, NULL, 0)); CHECK(has("\"blocked\":\"incompatible\"") && has("Not for this firmware"));
+    CHECK(gate_first_install); CHECK(payload_hits() == before);
+    CHECK(slot_resolve(official_key, value, sizeof(value)));
+    CHECK(!click(NULL, NULL, NULL, 1)); CHECK(has("\"ok\":true")); CHECK(payload_hits() == before + 1);
+    installed_bytes(official_key, "demo 1.1.0");
+
+    /* Pinned: neither a click nor force nor the API gets past it */
+    catalog_extra = "";
+    catalog(REPOSITORY_SOURCE_URL, "v1.2.0", "demo 1.2.0", 0);
+    age_cache(REPOSITORY_SOURCE_URL, REPOSITORY_REFRESH_INTERVAL_SEC + 5);
+    CHECK(!sources_ensure_fresh(REPOSITORY_SOURCE_URL, 0));
+    before = payload_hits();
+    stub_gate = UPDATE_GATE_PINNED;
+    for (int force = 0; force < 2; force++) {
+        CHECK(click(NULL, force ? "replace" : NULL, NULL, force));
+        CHECK(has("\"blocked\":\"pinned\"")); CHECK(has("Updates page"));
+    }
+    /* Also when the pinned slot is the one another source would take over */
+    snprintf(stub_gate_slot, sizeof(stub_gate_slot), "%s", official_key);
+    catalog(CUSTOM_URL, "v3.0.0", "custom demo 3.0.0", 0);
+    CHECK(!sources_ensure_fresh(CUSTOM_URL, 1));
+    before = payload_hits();
+    CHECK(click(CUSTOM_URL, "replace", official_key, 1)); CHECK(has("\"blocked\":\"pinned\""));
+    stub_gate_slot[0] = 0;
+
+    /* A program is stopped by every other setting too; the reason is passed on */
+    UpdateGate gates[] = { UPDATE_GATE_PINNED, UPDATE_GATE_OFF, UPDATE_GATE_HELD, UPDATE_GATE_INCOMPATIBLE };
+    for (size_t i = 0; i < sizeof(gates) / sizeof(gates[0]); i++) {
+        stub_gate = gates[i];
+        EXPECT(payload_api_update("demo", NULL, out, sizeof(out)), 409);
+        CHECK(has("\"error\":\"held\"")); CHECK(has("Stopped by \\\"gate\\\""));
+        EXPECT(payload_api_status("demo", NULL, out, sizeof(out)), 200);
+        CHECK(has("\"updatable\":false,\"reason\":\"held\""));
+    }
+    CHECK(payload_hits() == before); installed_bytes(official_key, "demo 1.1.0");
+
+    /* ...but a click overrules "off" and "needs approval" */
+    stub_gate = UPDATE_GATE_HELD; CHECK(!click(NULL, NULL, NULL, 0)); installed_bytes(official_key, "demo 1.2.0");
+    /* Nothing to install: nothing is held back either */
+    EXPECT(payload_api_status("demo", NULL, out, sizeof(out)), 200); CHECK(has("\"update_available\":false,\"updatable\":true"));
+    EXPECT(payload_api_update("demo", NULL, out, sizeof(out)), 200); CHECK(has("\"updated\":false"));
+    stub_gate = UPDATE_GATE_ALLOW;
+
+    /* An API update can be undone and is watched by the crash guard */
+    catalog(REPOSITORY_SOURCE_URL, "v1.0.4", "demo 1.0.4", 0);
+    CHECK(!sources_ensure_fresh(REPOSITORY_SOURCE_URL, 1));
+    CHECK(!click(NULL, NULL, NULL, 0));
+    catalog(REPOSITORY_SOURCE_URL, "v1.3.0", "demo 1.3.0", 0);
+    CHECK(!sources_ensure_fresh(REPOSITORY_SOURCE_URL, 1));
+    guard_calls = 0;
+    EXPECT(payload_api_update("demo", NULL, out, sizeof(out)), 200);
+    CHECK(guard_calls == 1 && !strcmp(guard_slot, official_key) && !strcmp(guard_version, "v1.3.0"));
+    CHECK(!slot_previous_version(official_key, &previous) && !strcmp(previous.version, "v1.0.4"));
+    CHECK(!slot_restore_previous(official_key, &previous)); installed_bytes(official_key, "demo 1.0.4");
+    catalog(REPOSITORY_SOURCE_URL, "v1.0.4", "demo 1.0.4", 0);
+    CHECK(!sources_ensure_fresh(REPOSITORY_SOURCE_URL, 1));
+    /* The next scenario adds this source with its own first release */
+    catalog(CUSTOM_URL, "v2.0.0", "custom demo 2.0.0", 0);
+    CHECK(!sources_ensure_fresh(CUSTOM_URL, 1));
+}
+
 int main(void) {
     char value[256];
     slot_repo_key("demo", REPOSITORY_SOURCE_URL, official_key, sizeof(official_key));
@@ -170,7 +297,7 @@ int main(void) {
 
     /* info */
     EXPECT(payload_api_info(1, out, sizeof(out)), 200);
-    CHECK(!strcmp(out, "{\"ok\":true,\"version\":\"" MENU_VERSION "\",\"api\":1,\"enabled\":true}"));
+    CHECK(!strcmp(out, "{\"ok\":true,\"version\":\"" MENU_VERSION "\",\"api\":2,\"enabled\":true}"));
     EXPECT(payload_api_info(0, out, sizeof(out)), 200);
     CHECK(has("\"enabled\":false"));
 
@@ -262,6 +389,9 @@ int main(void) {
     catalog(REPOSITORY_SOURCE_URL, "v1.0.4", "demo 1.0.4", 0);
     age_cache(REPOSITORY_SOURCE_URL, REPOSITORY_REFRESH_INTERVAL_SEC + 5);
 
+    firmware_fields();
+    update_policy();
+
     /* Launch */
     launched[0] = 0; launch_result = 0;
     EXPECT(payload_api_launch("demo", NULL, out, sizeof(out)), 200);
@@ -335,6 +465,8 @@ int main(void) {
     FILE *f = fopen(AUTOLOAD_CONFIG_PATH, "r"); CHECK(f);
     char line[256] = ""; CHECK(fgets(line, sizeof(line), f)); fclose(f);
     CHECK(!strncmp(line, official_key, strlen(official_key)));
+    SlotMeta previous;   /* the retired slot's build is what a rollback restores */
+    CHECK(!slot_previous_version(official_key, &previous) && !strcmp(previous.version, "v0.9"));
 
     /* Payload Manager's own slot is off limits even by slot key */
     memset(&meta, 0, sizeof(meta));

@@ -324,7 +324,7 @@ def payload_api_tests(port):
             conn.close()
 
     status, headers, body = request("GET", "/api/v1/info")
-    assert status == 200 and body == {"ok": True, "version": "test", "api": 1, "enabled": True}, body
+    assert status == 200 and body == {"ok": True, "version": "test", "api": 2, "enabled": True}, body
     assert headers.get("Cache-Control") == "no-store"
     # Reads need no marker; query values arrive decoded.
     status, _, body = request("GET", "/api/v1/status?id=ps5-disk-space-analyzer&refresh=1")
@@ -384,7 +384,7 @@ def payload_api_disabled_tests(binary):
             finally:
                 conn.close()
         # info keeps working so payloads can explain why other calls fail.
-        assert request("GET", "/api/v1/info") == (200, {"ok": True, "version": "test", "api": 1, "enabled": False})
+        assert request("GET", "/api/v1/info") == (200, {"ok": True, "version": "test", "api": 2, "enabled": False})
         for method, route in [("GET", "/api/v1/status?id=a"), ("POST", "/api/v1/update?id=a"), ("POST", "/api/v1/launch?id=a")]:
             status, body = request(method, route, {"X-PLDMGR-Request": "1"})
             assert status == 403 and body["error"] == "api_disabled", (route, body)

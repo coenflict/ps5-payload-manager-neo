@@ -7,6 +7,7 @@
 #include "payload_mgr.h"
 #include "collection_helpers.h"
 #include "sources.h"
+#include "install_stubs.h"
 
 static size_t malloc_calls, realloc_calls, strdup_calls;
 static size_t fail_malloc, fail_realloc, fail_strdup;

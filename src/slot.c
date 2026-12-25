@@ -218,8 +218,9 @@ static int slot_storage_recover_impl(int clean_requests) {
 
 int slot_storage_recover(void) { return slot_storage_recover_impl(1); }
 
-/* Retain the replaced version beside the new one, hidden from scans and launch
- * validation by its leading dot. A failed backup never blocks the update. */
+/* Retain the version stored in directory `target` beside the new one, hidden
+ * from scans and launch validation by its leading dot. A failed backup never
+ * blocks the update. */
 static void keep_previous_version(const char *target, const char *prepared) {
     SlotMeta *old = calloc(1, sizeof(*old));
     if (!old) return;
@@ -237,15 +238,34 @@ failed:
     free(old);
 }
 
-enum { COMMIT_KEEP_PREVIOUS = 1, COMMIT_REQUIRE_EXISTING = 2 };
+static int is_directory(const char *path) {
+    struct stat st;
+    return !lstat(path, &st) && S_ISDIR(st.st_mode);
+}
+/* An unreadable file counts as different: retaining too much is harmless. */
+static int same_content(const char *dir, const char *payload) {
+    SlotMeta *old = calloc(1, sizeof(*old));
+    struct stat a, b;
+    char old_hash[65], new_hash[65];
+    int same = old && !slot_read_meta(dir, old) && old->payload_path[0] &&
+        !stat(old->payload_path, &a) && !stat(payload, &b) && a.st_size == b.st_size &&
+        !compute_sha256_file(old->payload_path, old_hash) && !compute_sha256_file(payload, new_hash) &&
+        !strcmp(old_hash, new_hash);
+    free(old);
+    return same;
+}
+
+enum { COMMIT_KEEP_PREVIOUS = 1, COMMIT_REQUIRE_EXISTING = 2, COMMIT_SWAP = 4 };
 static int commit_file(const char *base_key, const char *source, const char *mode, SlotMeta *meta,
-                       int check_repo_conflict, int flags, char *out_key, size_t out_size) {
+                       int check_repo_conflict, int flags, const char *retired_key, int *replaced,
+                       char *out_key, size_t out_size) {
+    if (replaced) *replaced = 0;
     if (!storage_key_valid(base_key) || !source || !meta || !out_key || out_size < 128 ||
         !slot_mode_valid(mode) || !meta->filename[0] || meta->filename[0] == '.' ||
         strchr(meta->filename, '/') || strstr(meta->filename, "..") || !is_supported_ext(meta->filename)) return -1;
     if (storage_lock()) return -1;
     if (storage_recovery_required && slot_storage_recover_impl(0)) { storage_unlock(); return -1; }
-    int rc = -1, moved_old = 0;
+    int rc = -1, moved_old = 0, different = 0;
     char key[128], target[640], parent[640], txn[768] = "", prepared[800], old[800], journal[800], payload[1024];
     if (check_repo_conflict && !strcmp(meta->kind, SLOT_KIND_REPO)) {
         SlotMeta *slots = NULL; size_t count = 0;
@@ -292,7 +312,20 @@ static int commit_file(const char *base_key, const char *source, const char *mod
     snprintf(meta->slot_dir, sizeof(meta->slot_dir), "%s", target);
     snprintf(meta->payload_path, sizeof(meta->payload_path), "%s/%s", target, meta->filename);
     if (slot_write_meta(prepared, meta) || storage_sync_dir(prepared)) goto done;
-    if ((flags & COMMIT_KEEP_PREVIOUS) && !lstat(target, &st) && S_ISDIR(st.st_mode)) keep_previous_version(target, prepared);
+    if (flags & COMMIT_KEEP_PREVIOUS) {
+        char replaced_dir[640], older[700];
+        snprintf(replaced_dir, sizeof(replaced_dir), "%s", target);
+        if (retired_key && storage_key_valid(retired_key)) {
+            snprintf(replaced_dir, sizeof(replaced_dir), "%s/%s", PAYLOADS_STORAGE_DIR, retired_key);
+            if (!is_directory(replaced_dir)) snprintf(replaced_dir, sizeof(replaced_dir), "%s", target);
+        }
+        if (is_directory(replaced_dir)) {
+            different = (flags & COMMIT_SWAP) || !same_content(replaced_dir, payload);
+            snprintf(older, sizeof(older), "%s/" SLOT_PREVIOUS_DIR, replaced_dir);
+            if (different) keep_previous_version(replaced_dir, prepared);
+            else if (is_directory(older)) keep_previous_version(older, prepared);
+        }
+    }
     const char *leaf = strchr(key, '/')+1;
     if (storage_write(journal, leaf, strlen(leaf)) || storage_sync_dir(txn) || storage_sync_dir(parent)) goto done;
     if (!lstat(target, &st)) {
@@ -304,6 +337,7 @@ static int commit_file(const char *base_key, const char *source, const char *mod
     /* Publication succeeded: never remove the published directory on a late
      * cleanup failure. The retained journal can be safely cleaned at startup. */
     snprintf(out_key, out_size, "%s", key);
+    if (replaced) *replaced = different;
     rc = 0;
     if (storage_sync_dir(parent)) {
         pldmgr_log("[PLDMGR] Slot published; directory sync failed for %s\n", key);
@@ -324,14 +358,22 @@ done:
 
 int slot_commit_file(const char *base_key, const char *source, const char *mode,
                      SlotMeta *meta, int check_repo_conflict, char *out_key, size_t out_size) {
+    return slot_commit_install(base_key, source, mode, meta, check_repo_conflict, NULL, NULL, out_key, out_size);
+}
+
+int slot_commit_install(const char *base_key, const char *source, const char *mode,
+                        SlotMeta *meta, int check_repo_conflict, const char *retired_key,
+                        int *replaced, char *out_key, size_t out_size) {
     int replace = mode && !strcmp(mode, "replace");
-    return commit_file(base_key, source, mode, meta, check_repo_conflict, replace ? COMMIT_KEEP_PREVIOUS : 0, out_key, out_size);
+    return commit_file(base_key, source, mode, meta, check_repo_conflict, replace ? COMMIT_KEEP_PREVIOUS : 0,
+                       retired_key, replaced, out_key, out_size);
 }
 
 int slot_commit_update(const char *slot_key, const char *source, SlotMeta *meta,
                        char *out_key, size_t out_size) {
     /* Never resurrect a slot deleted while its update was downloading. */
-    return commit_file(slot_key, source, "replace", meta, 0, COMMIT_KEEP_PREVIOUS | COMMIT_REQUIRE_EXISTING, out_key, out_size);
+    return commit_file(slot_key, source, "replace", meta, 0, COMMIT_KEEP_PREVIOUS | COMMIT_REQUIRE_EXISTING,
+                       NULL, NULL, out_key, out_size);
 }
 
 int slot_previous_version(const char *slot_key, SlotMeta *out) {
@@ -352,7 +394,8 @@ int slot_restore_previous(const char *slot_key, SlotMeta *restored) {
     if (slot_previous_version(slot_key, meta)) goto done;
     snprintf(source, sizeof(source), "%s", meta->payload_path);
     /* The current version becomes the new backup, so a restore is reversible. */
-    rc = commit_file(slot_key, source, "replace", meta, 0, COMMIT_KEEP_PREVIOUS | COMMIT_REQUIRE_EXISTING, key, sizeof(key));
+    rc = commit_file(slot_key, source, "replace", meta, 0, COMMIT_KEEP_PREVIOUS | COMMIT_REQUIRE_EXISTING | COMMIT_SWAP,
+                     NULL, NULL, key, sizeof(key));
     if (!rc && restored) *restored = *meta;
 done:
     storage_unlock();

@@ -70,6 +70,7 @@ To create a repository, you must host a JSON file that conforms to the following
 | **`source_direct`** (item-level) | String | No | *(Used by Neo.)* Direct link to the upstream release asset this entry was built from. Its file name, with the version replaced by `*`, becomes the pattern used to find the same asset in newer upstream releases. |
 | **`asset_pattern`** (item-level) | String | No | *(Neo only.)* Text that the upstream asset name must contain, to choose between several matching assets. |
 | **`extract_file`** (item-level) | String | No | *(Neo only.)* Marks the upstream asset as an archive (the file inside it this entry ships). Such payloads update from the catalog only. |
+| **`fw_min`**, **`fw_max`** (item-level) | Integer | No | *(Neo only.)* Lowest and highest supported console firmware as major × 100 + minor, e.g. `100` and `1360` for 1.00-13.60. Leave one out for an open end. Other types are ignored. Without them a statement such as `(FW 1.00-13.60)` in the description is used. A version that excludes the console's firmware is only installed after the user confirms it. |
 
 ---
 

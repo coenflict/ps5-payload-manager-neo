@@ -111,8 +111,10 @@ size_t sources_multi_repository_list_json(char *out, size_t size, int refresh) {
     return repository_list_json(out, size, refresh);
 }
 int sources_repo_install(const char *url, const char *id, const char *mode,
-                        const char *replace, char *out, size_t size) {
-    test_mutation_calls++; (void)url; (void)id; (void)mode; (void)replace; json(out, size, "{\"ok\":true}"); return 0;
+                        const char *replace, int force, char *out, size_t size) {
+    test_mutation_calls++; (void)url; (void)mode; (void)replace;
+    int blocked = !strcmp(id, "blocked_test") && !force;
+    json(out, size, blocked ? "{\"ok\":false,\"blocked\":\"incompatible\"}" : "{\"ok\":true}"); return blocked ? -1 : 0;
 }
 int sources_list_json(char *out, size_t size) { json(out, size, "{\"sources\":[]}"); return test_json_failure ? -1 : 0; }
 int sources_save(const char *data, size_t size) {

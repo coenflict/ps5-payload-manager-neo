@@ -43,9 +43,18 @@ typedef struct SlotMeta {
 int slot_mode_valid(const char *mode);
 int slot_commit_file(const char *base_key, const char *source, const char *mode,
                      SlotMeta *meta, int check_repo_conflict, char *out_key, size_t out_size);
-/* Replace an existing slot in place, retaining the replaced payload and
- * metadata in <slot>/.previous for slot_restore_previous. */
+/* A replace retains the replaced payload and metadata in <slot>/.previous for
+ * slot_restore_previous. When the bytes are identical there is nothing to go
+ * back to, so an older retained version is carried over instead. */
 #define SLOT_PREVIOUS_DIR ".previous"
+/* slot_commit_file for catalog installs. retired_key (may be NULL) names a slot
+ * the caller deletes afterwards because this install takes its place: its build
+ * is then the one retained. *replaced becomes 1 when a different build was
+ * replaced, which makes the new one unproven for the crash guard. */
+int slot_commit_install(const char *base_key, const char *source, const char *mode,
+                        SlotMeta *meta, int check_repo_conflict, const char *retired_key,
+                        int *replaced, char *out_key, size_t out_size);
+/* Replace an existing slot in place. */
 int slot_commit_update(const char *slot_key, const char *source, SlotMeta *meta,
                        char *out_key, size_t out_size);
 /* Metadata of the retained version (payload_path points into the backup). */

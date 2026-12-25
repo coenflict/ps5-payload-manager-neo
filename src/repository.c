@@ -16,6 +16,7 @@
 #include "utils.h"
 
 #include "repository.h"
+#include "firmware.h"
 #include "collection_helpers.h"
 #include "sources.h"
 #include "slot.h"
@@ -173,7 +174,37 @@ int repository_entry_valid(const RepoPayload *entry) {
     return ext && (!strcasecmp(ext, ".elf") || !strcasecmp(ext, ".bin"));
 }
 
+FirmwareRange repository_firmware(const RepoPayload *entry) {
+    FirmwareRange range = {0};
+    if (!entry) return range;
+    if (entry->fw_min || entry->fw_max) { range.min = entry->fw_min; range.max = entry->fw_max; return range; }
+    /* "Added support for a-b" says nothing about other firmwares. */
+    if (!firmware_parse_text(entry->description, &range) || range.partial) memset(&range, 0, sizeof(range));
+    return range;
+}
+
 /* ── JSON parsing ──────────────────────────────────────────── */
+
+/* fw_min/fw_max are plain integers such as 1423. Anything else (strings,
+ * fractions, negative or impossible versions) counts as not declared. */
+static int firmware_member(const char *key, const char *start, const char *end, void *context) {
+    RepoPayload *item = context;
+    int *field = !strcmp(key, "fw_min") ? &item->fw_min : !strcmp(key, "fw_max") ? &item->fw_max : NULL;
+    if (!field) return 0;
+    int value = 0;
+    for (const char *p = start; p < end; p++) {
+        if (*p < '0' || *p > '9' || end - start > 4) { value = 0; break; }
+        value = value * 10 + *p - '0';
+    }
+    *field = value >= 100 ? value : 0;
+    return 0;
+}
+static void parse_firmware(const char *start, const char *end, RepoPayload *item) {
+    if (json_visit_object(start, end, firmware_member, item) ||
+        (item->fw_min && item->fw_max && item->fw_min > item->fw_max)) item->fw_min = item->fw_max = 0;
+    FirmwareRange range = repository_firmware(item);
+    item->fw_min = range.min; item->fw_max = range.max;
+}
 
 static const char *skip_top_level_wrapper(const char *json) {
     const char *p = json;
@@ -301,6 +332,7 @@ int parse_repository_payloads(const char *json, RepoPayload **out_items, size_t 
         }
 
         json_extract_string(p, end + 1, "icon_key", item->icon_key, sizeof(item->icon_key));
+        parse_firmware(p, end + 1, item);
 
         if (json_extract_string(p, end + 1, "category", item->category, sizeof(item->category)) != 0 ||
             strlen(item->category) == 0) {

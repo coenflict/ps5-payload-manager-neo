@@ -14,6 +14,7 @@
 #include "repository.h"
 #include "slot.h"
 #include "sources.h"
+#include "update_policy.h"
 #include "update_rules.h"
 #include "utils.h"
 
@@ -203,6 +204,12 @@ int payload_api_status(const char *id, const char *refresh, char *out, size_t si
                 json_append(&jb, ",\"latest_version\":\"%s\"", latest_e);
                 available = update_rules_status(e->version, e->last_update, e->checksum,
                                                 m->version, m->last_update, m->checksum) == UPDATE_RULES_UPDATE;
+                /* update would refuse it, so to the caller it isn't available. */
+                char why[256];
+                if (available && update_policy_gate(m, e, 1, why, sizeof(why)) != UPDATE_GATE_ALLOW) {
+                    available = 0;
+                    reason = "held";
+                }
             } else if (a->lookup == SOURCES_LOOKUP_MISSING) {
                 reason = "not_in_catalog";
             }
@@ -264,14 +271,18 @@ int payload_api_update(const char *id, const char *slot, char *out, size_t size)
     if (!install) return payload_api_error("internal_error", "Out of memory", out, size);
     int failure = 0;
     int rc = sources_repo_install_nowait(url, m.id, "replace", replace, install, SMALL_INSTALL_RESPONSE, &failure);
-    char new_slot[128] = "";
+    char new_slot[128] = "", held[256] = "";
     if (!rc && json_extract_string(install, install + strlen(install), "slot", new_slot, sizeof(new_slot)))
         new_slot[0] = '\0';
+    if (rc && failure == SOURCES_INSTALL_HELD)
+        json_extract_string(install, install + strlen(install), "message", held, sizeof(held));
     free(install);
     if (rc) {
         pldmgr_log("[API] Update of %s failed (%d)\n", m.slot_key, failure);
         if (failure == SOURCES_INSTALL_BUSY)
             return payload_api_error("busy", "Another install or update is in progress", out, size);
+        if (failure == SOURCES_INSTALL_HELD)
+            return payload_api_error("held", held[0] ? held : "The user's update settings hold this version back", out, size);
         if (failure == SOURCES_INSTALL_DOWNLOAD_FAILED)
             return payload_api_error("download_failed", "Download or checksum verification failed; nothing was changed", out, size);
         if (failure == SOURCES_INSTALL_NOT_IN_CATALOG)

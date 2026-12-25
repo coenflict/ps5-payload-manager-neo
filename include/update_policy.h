@@ -19,7 +19,9 @@ typedef enum {
 
 /* unattended: nonzero for callers that are programs (the payload API), which
  * get the user's policy applied; zero for an explicit click in the UI, which
- * is only stopped by PINNED and INCOMPATIBLE. reason receives one sentence. */
+ * is only stopped by PINNED and INCOMPATIBLE. reason receives one sentence.
+ * installed is NULL for a first install, which only INCOMPATIBLE can stop.
+ * PINNED goes before INCOMPATIBLE: the user can force the latter. */
 UpdateGate update_policy_gate(const SlotMeta *installed, const RepoPayload *entry,
                               int unattended, char *reason, size_t reason_size);
 

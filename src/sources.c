@@ -20,6 +20,9 @@
 #include "pldmgr.h"
 #include "payload_mgr.h"
 #include "autoload.h"
+#include "boot_guard.h"
+#include "firmware.h"
+#include "update_policy.h"
 
 /* ── Source entry type ─────────────────────────────────────── */
 
@@ -653,6 +656,7 @@ static size_t repository_list_locked(char *buf, size_t size, int force_refresh) 
         src_count = 1;
     }
 
+    int console = firmware_console();
     JsonListBuilder jb = { buf, size, 0, 1, 0 };
     buf[0] = '\0';
 
@@ -733,15 +737,20 @@ static size_t repository_list_locked(char *buf, size_t size, int force_refresh) 
                 json_escape_checked(&jb, items[pi].release_notes, rn_e, sizeof(rn_e));
                 json_escape_checked(&jb, items[pi].icon_key, icon_e, sizeof(icon_e));
 
+                FirmwareRange fw = repository_firmware(&items[pi]);
+                FirmwareMatch match = firmware_match(fw, console);
+
                 if (json_append(&jb, "%s    {\"id\":\"%s\",\"name\":\"%s\",\"filename\":\"%s\",\"description\":\"%s\","
                     "\"version\":\"%s\",\"checksum\":\"%s\",\"last_update\":\"%s\",\"url\":\"%s\","
                     "\"source\":\"%s\",\"source_direct\":\"%s\","
                     "\"source_id\":\"%s\",\"source_name\":\"%s\",\"category\":\"%s\","
-                    "\"author\":\"%s\",\"details_url\":\"%s\",\"release_notes\":\"%s\",\"icon_key\":\"%s\"}",
+                    "\"author\":\"%s\",\"details_url\":\"%s\",\"release_notes\":\"%s\",\"icon_key\":\"%s\","
+                    "\"fw_min\":%d,\"fw_max\":%d,\"fw\":\"%s\"}",
                     first_payload ? "" : ",\n",
                     id_pe, name_pe, filename_e, desc_e, ver_e, csum_e, last_upd_e, url_e,
                     src_pe, sd_pe,
-                    src_id_e, src_name_e, cat_e, auth_e, det_url_e, rn_e, icon_e) != 0) {
+                    src_id_e, src_name_e, cat_e, auth_e, det_url_e, rn_e, icon_e, fw.min, fw.max,
+                    match == FIRMWARE_COMPATIBLE ? "ok" : match == FIRMWARE_INCOMPATIBLE ? "incompatible" : "unknown") != 0) {
                     break;
                 }
                 first_payload = 0;
@@ -773,8 +782,62 @@ size_t sources_multi_repository_list_json(char *buf, size_t size, int force_refr
 /* One install or update at a time; the payload API reports "busy" instead of waiting. */
 static pthread_mutex_t install_mutex = PTHREAD_MUTEX_INITIALIZER;
 
+/* The installed slot with this key. Unreadable metadata still leaves the key,
+ * which is all a pin needs. Returns 0 when there is no such slot. */
+static int installed_slot(const char *key, SlotMeta *out) {
+    char dir[640];
+    struct stat st;
+    if (!key || strstr(key, "..") || (strncmp(key, "repo/", 5) && strncmp(key, "local/", 6)) || strlen(key) >= sizeof(out->slot_key)) return 0;
+    snprintf(dir, sizeof(dir), "%s/%s", PAYLOADS_STORAGE_DIR, key);
+    if (stat(dir, &st) || !S_ISDIR(st.st_mode)) return 0;
+    if (slot_read_meta(dir, out)) memset(out, 0, sizeof(*out));
+    snprintf(out->slot_key, sizeof(out->slot_key), "%s", key);
+    return 1;
+}
+
+typedef struct { int unattended, force; } InstallCaller;
+
+/* One question to the update policy. installed is NULL for a first install.
+ * Returns 0 to go ahead, or -1 with the refusal written to jb. */
+static int gate_refuses(const SlotMeta *installed, const RepoPayload *entry, InstallCaller caller, JsonListBuilder *jb) {
+    char reason[256] = "", reason_e[6 * 256];
+    UpdateGate gate = update_policy_gate(installed, entry, caller.unattended, reason, sizeof(reason));
+    int incompatible = gate == UPDATE_GATE_INCOMPATIBLE, pinned = gate == UPDATE_GATE_PINNED;
+    /* Policies are about existing slots, and a click overrules all but a pin. */
+    if (!incompatible && (gate == UPDATE_GATE_ALLOW || !installed || (!caller.unattended && !pinned))) return 0;
+    if (incompatible && !caller.unattended && caller.force) return 0;
+    if (pinned && !caller.unattended)
+        snprintf(reason, sizeof(reason), "This payload is pinned to its own release repository. Update it from the Updates page.");
+    else if (!reason[0])
+        snprintf(reason, sizeof(reason), "%s", incompatible ? "This version does not support this console's firmware"
+                                                            : "The update settings of this payload hold this version back");
+    const char *kind = pinned ? "pinned" : incompatible ? "incompatible" : "held";
+    json_escape_checked(jb, reason, reason_e, sizeof(reason_e));
+    json_append(jb, "{\"ok\":false,\"blocked\":\"%s\",\"message\":\"%s\"}", kind, reason_e);
+    pldmgr_log("[PLDMGR] Install of %s %s stopped (%s): %s\n", entry->id, entry->version, kind, reason);
+    return -1;
+}
+
+/* Asks about every slot this install takes the place of, or about a first
+ * install when there is none. Returns 0 to go ahead, -1 when refused. */
+static int install_blocked(const char *const keys[2], const RepoPayload *entry, InstallCaller caller,
+                           JsonListBuilder *jb, int *failure) {
+    SlotMeta *installed = malloc(sizeof(*installed));
+    if (!installed) { json_append(jb, "{\"ok\":false,\"message\":\"Out of memory\"}"); return -1; }
+    int replaces = 0, refused = 0;
+    for (int i = 0; i < 2 && !refused; i++) {
+        if (!installed_slot(keys[i], installed)) continue;
+        replaces = 1;
+        refused = gate_refuses(installed, entry, caller, jb);
+    }
+    if (!replaces) refused = gate_refuses(NULL, entry, caller, jb);
+    free(installed);
+    if (refused) *failure = SOURCES_INSTALL_HELD;
+    return refused;
+}
+
 static int repo_install(const char *source_url, const char *id,
-                        const char *mode, const char *replace_slot,
+                        const char *mode, const char *replace_slot, InstallCaller caller,
                         char *out_json, size_t out_size, int *failure) {
     JsonListBuilder jb = { out_json, out_size, 0, 1, 0 };
     *failure = SOURCES_INSTALL_FAILED;
@@ -968,6 +1031,10 @@ static int repo_install(const char *source_url, const char *id,
         return -1;
     }
 
+    /* Before any download. keep_both adds a copy and replaces nothing. */
+    const char *const replaced_keys[2] = { is_mode_keep_both ? NULL : target_slot, is_mode_replace ? replace_slot : NULL };
+    if (!self_update && install_blocked(replaced_keys, entry, caller, &jb, failure)) { free(entry); return -1; }
+
     /* Download into a unique private file, never an installed slot. */
     if (ensure_dir_recursive(PAYLOADS_STORAGE_DIR)) {
         free(entry);
@@ -1008,6 +1075,10 @@ static int repo_install(const char *source_url, const char *id,
         }
         free(cached); free(items); cached = NULL; items = NULL;
         if (!ref_found) break;
+        /* The refreshed entry may be another version, with another range. */
+        if (!self_update && install_blocked(replaced_keys, entry, caller, &jb, failure)) {
+            free(entry); remove(part_path); return -1;
+        }
     }
     if (!installed_bytes_verified) {
         free(entry); remove(part_path);
@@ -1061,14 +1132,17 @@ static int repo_install(const char *source_url, const char *id,
     /* An omitted mode preserves the established reinstall/update behavior;
      * explicit new is exclusive, and keep_both also works within one source. */
     const char *commit_mode = mode && mode[0] ? mode : "replace";
-    int committed = slot_commit_file(target_slot, part_path, commit_mode, meta, !is_mode_replace && !is_mode_keep_both,
-                                     committed_slot, sizeof(committed_slot));
+    int replaced = 0;
+    int committed = slot_commit_install(target_slot, part_path, commit_mode, meta, !is_mode_replace && !is_mode_keep_both,
+                                        replaced_keys[1], &replaced, committed_slot, sizeof(committed_slot));
     free(meta); remove(part_path);
     if (committed) {
         free(entry);
         json_append(&jb, "{\"ok\":false,\"message\":\"Storage commit failed (conflict or I/O error)\"}"); return -1;
     }
     snprintf(target_slot, sizeof(target_slot), "%s", committed_slot);
+    /* As after an automatic update: a crash at its first launch restores .previous. */
+    if (replaced) boot_guard_updated(target_slot, entry->version);
     int old_cleanup_failed = 0;
     /* Retire a conflicting source only after the new slot is usable. */
     if (is_mode_replace && replace_slot && replace_slot[0] && strcmp(replace_slot, target_slot)) {
@@ -1097,11 +1171,12 @@ static int repo_install(const char *source_url, const char *id,
 }
 
 int sources_repo_install(const char *source_url, const char *id,
-                         const char *mode, const char *replace_slot,
+                         const char *mode, const char *replace_slot, int force,
                          char *out_json, size_t out_size) {
     int failure;
     pthread_mutex_lock(&install_mutex);
-    int result = repo_install(source_url, id, mode, replace_slot, out_json, out_size, &failure);
+    InstallCaller user = { .force = force };
+    int result = repo_install(source_url, id, mode, replace_slot, user, out_json, out_size, &failure);
     pthread_mutex_unlock(&install_mutex);
     return result;
 }
@@ -1114,7 +1189,8 @@ int sources_repo_install_nowait(const char *source_url, const char *id,
         *failure = SOURCES_INSTALL_BUSY;
         return -1;
     }
-    int result = repo_install(source_url, id, mode, replace_slot, out_json, out_size, failure);
+    InstallCaller program = { .unattended = 1 };
+    int result = repo_install(source_url, id, mode, replace_slot, program, out_json, out_size, failure);
     pthread_mutex_unlock(&install_mutex);
     return result;
 }

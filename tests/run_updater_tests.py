@@ -119,7 +119,7 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-updater-') as temp:
         '-DPLDMGR_NETWORK_WAIT_MS=300', '-DBOOT_GUARD_PROBATION_SECONDS=1']
     objects = []
     for name in ['updater', 'upstream', 'boot_guard', 'channel', 'repository', 'sources', 'slot',
-                 'utils', 'json_helpers', 'sha256', 'config']:
+                 'utils', 'json_helpers', 'sha256', 'config', 'firmware']:
         extra = ['-Dpldmgr_get_local_ip=updater_test_ip'] if name == 'updater' else []
         obj = build / (name + '.o')
         subprocess.run(flags + extra + ['-c', f'src/{name}.c', '-o', str(obj)], cwd=ROOT, check=True)

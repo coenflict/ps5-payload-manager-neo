@@ -14,6 +14,7 @@
 #include "sha256.h"
 #include "repository.h"
 #include "channel.h"
+#include "firmware.h"
 #include "config.h"
 #include "pldmgr.h"
 #include "autoload.h"
@@ -144,10 +145,11 @@ size_t payload_mgr_list_json(char *json_buf, size_t buf_size) {
 
     JsonListBuilder jb = { json_buf, buf_size, 0, 1, 0 };
     if (legacy_result < -1) json_builder_fail(&jb);
-    char pending_version[64], pending_e[6 * 64];
+    char pending_version[64], pending_e[6 * 64], firmware[16];
     int pending = channel_pending_version(pending_version, sizeof(pending_version));
     json_escape_checked(&jb, pending ? pending_version : "", pending_e, sizeof(pending_e));
-    json_append(&jb, "{\n  \"self\":{\"id\":\"pldmgr\",\"running_version\":\"%s\",\"pending_version\":\"%s\"},\n", MENU_VERSION, pending_e);
+    json_append(&jb, "{\n  \"self\":{\"id\":\"pldmgr\",\"running_version\":\"%s\",\"pending_version\":\"%s\",\"firmware\":\"%s\"},\n",
+                MENU_VERSION, pending_e, firmware_format(firmware_console(), firmware, sizeof(firmware)));
     json_append(&jb, "  \"items\": [\n");
 
     for (size_t i = 0; i < slot_count; i++) {

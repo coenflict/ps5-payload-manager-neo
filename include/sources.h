@@ -33,9 +33,11 @@ int sources_clear_cache(void);
 
 /* Unified repository install pipeline.
  * Finds entry by id in source cache (refreshing if missing or on error).
- * Handles conflicts, mode=replace|keep_both, and downloads to slot/.part before commit. */
+ * Handles conflicts, mode=replace|keep_both, and downloads to slot/.part before commit.
+ * An explicit click: update_policy_gate() stops it for a pinned slot and for an
+ * incompatible firmware ("blocked" in out_json); force overrides the latter only. */
 int sources_repo_install(const char *source_url, const char *id,
-                         const char *mode, const char *replace_slot,
+                         const char *mode, const char *replace_slot, int force,
                          char *out_json, size_t out_size);
 
 /* Why an install failed, for callers that report it (the payload API). */
@@ -43,10 +45,12 @@ enum {
     SOURCES_INSTALL_FAILED = 1,          /* anything else: storage, validation, ... */
     SOURCES_INSTALL_BUSY,                /* another install or update is running */
     SOURCES_INSTALL_NOT_IN_CATALOG,      /* the source no longer lists the id */
-    SOURCES_INSTALL_DOWNLOAD_FAILED      /* download or checksum failed; nothing changed */
+    SOURCES_INSTALL_DOWNLOAD_FAILED,     /* download or checksum failed; nothing changed */
+    SOURCES_INSTALL_HELD                 /* the user's update settings say no; reason in out_json's message */
 };
-/* sources_repo_install, but fails with SOURCES_INSTALL_BUSY instead of waiting
- * for another install. On failure *failure says why (out_json may be empty). */
+/* sources_repo_install for programs: it applies the user's whole update policy,
+ * can't be forced, and fails with SOURCES_INSTALL_BUSY instead of waiting for
+ * another install. On failure *failure says why (out_json may be empty). */
 int sources_repo_install_nowait(const char *source_url, const char *id,
                                 const char *mode, const char *replace_slot,
                                 char *out_json, size_t out_size, int *failure);
