@@ -66,7 +66,7 @@ const Repo = ({ children }) => String(children).split('/').map((part, i) => <Rea
 const Facts = ({ item, className }) => {
   const { t } = useTranslation()
   const facts = [
-    [t('updates.fact_installed', 'Installed'), item.installed || t('updates.unknown_version', 'Unknown version'), Boolean(item.installed)],
+    [t('updates.fact_installed', 'Installed'), item.installed || t('updates.unknown_version', 'Unknown version'), true],
     item.latest && item.latest !== item.installed && [t('updates.fact_offered', 'Offered'), item.latest, true],
     [t('updates.fact_from', 'From'), <Repo key="repo">{sourceText(item, t)}</Repo>],
     [t('app.nav.firmware', 'Firmware'), firmwareText(item, t)],
@@ -74,7 +74,7 @@ const Facts = ({ item, className }) => {
   return (
     <dl className={cn('grid grid-cols-2 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1.2fr)] gap-x-6 gap-y-4', className)}>
       {facts.map(([label, value, version]) => (
-        <div key={label} className="min-w-0">
+        <div key={label} className={cn('min-w-0', !version && 'col-span-2 lg:col-span-1')}>
           <dt className="text-base text-faint">{label}</dt>
           <dd className={cn('break-words text-fg', version ? 'font-display font-bold text-2xl leading-tight' : 'text-base leading-snug mt-1')}>{value}</dd>
         </div>
@@ -184,7 +184,7 @@ const SourceChoice = ({ item, onSave, onUnpin }) => {
           </p>}
           <div className="flex flex-wrap -m-1.5 mt-2.5">
             <Button small type="submit" className="m-1.5">
-              {item.pinned || !repo.trim() ? t('updates.save_source', 'Save update source') : t('updates.follow_this', 'Follow this repository')}
+              {item.pinned || (asset.trim() && !repo.trim()) ? t('updates.save_source', 'Save update source') : t('updates.follow_this', 'Follow this repository')}
             </Button>
             {item.state !== 'untracked' && <Button small look="quiet" className="m-1.5" onClick={() => setOpen(false)}>{t('app.buttons.cancel', 'Cancel')}</Button>}
           </div>
@@ -233,7 +233,7 @@ const Name = ({ item, className }) => {
   return (
     <span className="flex flex-wrap items-center min-w-0">
       <span className={cn('font-display font-bold leading-tight text-fg min-w-0 break-words mr-3', className)}>{item.name}</span>
-      {item.autoload && <Chip>{t('updates.autoload_badge', 'Autoload')}</Chip>}
+      {item.autoload && <Chip className="font-sans">{t('updates.autoload_badge', 'Autoload')}</Chip>}
     </span>
   )
 }
@@ -285,7 +285,7 @@ export const QuietItem = ({ item, firmware, busy, actions }) => {
         className="plate w-full flex items-center px-3.5 md:px-[1.125rem] py-3 rounded-control text-left">
         <span className="flex-1 min-w-0">
           <Name item={item} className="text-xl" />
-          <span className="mt-1 flex flex-wrap items-baseline">
+          <span className="mt-1 flex flex-wrap items-center">
             <Status tone={statusTone(item.state)} className="mr-3">{stateLabel(item, t)}</Status>
             {reason && <span className="text-base leading-snug text-dim min-w-0 break-words">{reason}</span>}
           </span>

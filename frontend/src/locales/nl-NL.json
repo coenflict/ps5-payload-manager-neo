@@ -278,7 +278,7 @@
   "updates.state_available": "Update beschikbaar",
   "updates.state_approval": "Goedkeuring nodig",
   "updates.state_failed": "Bijwerken mislukt",
-  "updates.state_offline": "Geen netwerk",
+  "updates.state_offline": "Niet bereikbaar",
   "updates.state_disabled": "Updates uit",
   "updates.state_untracked": "Geen updatebron",
   "updates.state_skipped": "Overgeslagen",
