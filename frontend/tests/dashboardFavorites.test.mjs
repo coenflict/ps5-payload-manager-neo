@@ -143,10 +143,10 @@ test('ErrorBoundary getDerivedStateFromError catches errors and renderToString d
   };
 
   const rendered = renderToString(boundary.render());
-  assert.ok(rendered.includes('Runtime Error Detected'));
+  assert.ok(rendered.includes('Something went wrong'));
   assert.ok(rendered.includes('Render crash verification'));
   assert.ok(rendered.includes('ThrowingComponent'));
-  assert.ok(rendered.includes('Reload Page'));
+  assert.ok(rendered.includes('Reload page'));
 });
 
 test('favorite directional arrows: canMoveLeft and canMoveRight are strictly false for unfavorited items', () => {

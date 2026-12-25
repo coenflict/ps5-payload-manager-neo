@@ -856,7 +856,7 @@ function App() {
                 ? "pt-12 px-12 pb-12 flex-1 overflow-y-auto"
                 : "pt-6 px-5 pb-32 md:pt-12 md:px-12 md:pb-12 md:flex-1 md:overflow-y-auto")
         )}>
-          <ErrorBoundary title={t("app.error.view_error", "View Render Error")} canDismiss>
+          <ErrorBoundary title={t("app.error.view_error", "This page could not be shown")} canDismiss>
           {view === 'dashboard' && (
             <DashboardView
               items={dashboardItems}

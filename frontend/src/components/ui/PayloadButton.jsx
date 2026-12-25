@@ -1,149 +1,71 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
-import { Loader2, Globe, Star, ChevronLeft, ChevronRight, CheckCircle2, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Star, Trash2, Usb } from 'lucide-react'
 import PayloadName from './PayloadName'
 import PayloadIcon from './PayloadIcon'
+import Status, { Chip } from './Status'
+import { IconButton } from './Button'
 import { cn, formatSourceTag } from '../../utils/helpers'
 
+// A launch tile. `mode` changes what choosing it does: null launches, 'favorites'
+// adds or removes the favorite, 'remove' deletes. The second line then says so.
 const PayloadButton = ({
-  path = '',
-  itemKey,
-  onClick,
-  onDelete,
-  isLoading,
-  sourceName,
-  version,
-  icon,
-  showIcon = true,
-  author,
-  displayName,
-  isFavorite,
-  isLaunched,
-  isEditMode,
-  isManageMode,
-  onMoveFavorite,
-  canMoveLeft,
-  canMoveRight,
+  path = '', name, version, icon, showIcon = true, sourceName, isUsb, large,
+  mode = null, isFavorite, isLaunched, isLoading, onClick, onMove, canMoveLeft, canMoveRight,
 }) => {
   const { t } = useTranslation()
-  const safePath = typeof path === 'string' ? path : ''
-  const isUsb = Boolean(safePath && safePath.startsWith('/mnt/usb'))
-  const iconName = safePath ? safePath.split('/').pop() : (displayName || 'Payload')
+  const tall = large && showIcon
+  const action = mode === 'favorites' ? {
+    icon: Star, text: isFavorite ? t("app.dashboard.favorite_in", "In favorites") : t("app.dashboard.favorite_add", "Add to favorites"),
+  } : mode === 'remove' && !isUsb ? { icon: Trash2, text: t("app.dashboard.remove_action", "Remove"), danger: true } : null
 
-  const handleClick = (e) => {
-    if (isManageMode) {
-      if (!isUsb) {
-        if (onDelete) onDelete()
-        else if (onClick) onClick(e)
-      }
-    } else if (onClick) {
-      onClick(e)
-    }
-  }
-
-  const handleMove = (e, direction) => {
-    e.stopPropagation()
-    if (!onMoveFavorite) return
-    if (onMoveFavorite.length === 1) {
-      onMoveFavorite(direction)
-    } else {
-      onMoveFavorite(itemKey || safePath, direction)
-    }
-  }
+  const detail = isLoading ? <Status tone="working">{t("app.loading.title", "Launching...")}</Status>
+    : action ? (
+      <span className={cn('flex items-center min-w-0 font-semibold', tall && 'text-sm sm:text-base', action.danger ? 'text-fault' : 'text-dim')}>
+        <action.icon className={cn('w-5 h-5 mr-2 shrink-0', mode === 'favorites' && isFavorite && 'fill-current')} />
+        <span className="truncate">{action.text}</span>
+      </span>
+    ) : (
+      <span className="flex items-center min-w-0 text-dim">
+        {version && <span className={cn('truncate mr-2.5', version.length < 12 && 'shrink-0')}>{version}</span>}
+        {isUsb && <span className="flex items-center shrink-0 mr-2.5"><Usb className="w-5 h-5 mr-1" />{t("app.dashboard.on_usb", "On USB")}</span>}
+        {sourceName && !isUsb && <Chip title={sourceName} className={cn('min-w-0 mr-2.5', tall && 'hidden sm:inline-flex')}>{formatSourceTag(sourceName)}</Chip>}
+        {isLaunched && (
+          <span className="shrink-0 text-faint" title={t("app.dashboard.launched_tooltip", "Launched recently")}>
+            <Check className="w-5 h-5" aria-hidden="true" />
+            <span className="sr-only">{t("app.dashboard.launched_tooltip", "Launched recently")}</span>
+          </span>
+        )}
+      </span>
+    )
 
   return (
-    <div
-      className={cn(
-        "group glass-card rounded-ps-xl flex flex-col justify-center border transition-all text-left relative min-h-[72px]",
-        isManageMode ? "border-red-500/20 hover:border-red-500 hover:bg-red-500/10" : "border-white/5 hover:border-ps-blue hover:bg-ps-blue/5",
-        isManageMode && isUsb && "opacity-50 grayscale cursor-not-allowed"
-      )}
-    >
+    <div data-payload-tile={name} className="min-w-0 flex flex-col">
       <button
-        onClick={handleClick}
-        disabled={isLoading || (isManageMode && isUsb)}
-        title={isManageMode && !isUsb ? t("app.dashboard.removePayload", "Remove Payload") : undefined}
-        className="w-full flex-1 pl-4 pr-3 py-2.5 text-left relative z-10 rounded-ps-xl focus:outline-none focus:ring-2 focus:ring-ps-blue"
+        type="button"
+        onClick={onClick}
+        aria-pressed={mode === 'favorites' ? Boolean(isFavorite) : undefined}
+        disabled={isLoading || (mode === 'remove' && isUsb)}
+        title={isUsb ? path : undefined}
+        className={cn(
+          'plate group flex-1 w-full min-w-0 flex text-left bg-bay border border-transparent rounded-tile disabled:cursor-default',
+          tall ? 'flex-col justify-between p-4 min-h-[10rem]' : 'items-center px-4 py-1.5 min-h-[6rem]',
+          mode && 'border-line', isLoading && 'is-on', mode === 'remove' && isUsb && 'opacity-50'
+        )}
       >
-      <div className="flex items-center justify-between w-full z-10 my-auto">
-        <div className="flex flex-1 items-center gap-3.5 min-w-0 min-h-[44px] pr-2">
-          {showIcon && <PayloadIcon icon={icon} name={iconName} className="w-11 h-11 text-xl shrink-0" />}
-          <div className="min-w-0 flex-1 flex flex-col justify-center">
-            <PayloadName path={safePath} version={version} hideVersion={true} displayName={displayName} className="text-white text-lg md:text-xl leading-snug" stacked={false} />
-            <div className="flex items-center gap-2 mt-0.5">
-              {version && <span className="text-[10px] text-zinc-400 font-bold bg-white/10 px-1.5 py-0.5 rounded uppercase shrink-0 leading-none">{version}</span>}
-              {author && (
-                <div className="text-[10px] text-zinc-500 font-medium truncate leading-none">
-                  {author}
-                </div>
-              )}
-            </div>
-            {sourceName && !isUsb && (
-              <div className="flex items-center mt-0.5">
-                <span className="inline-flex items-center gap-1 text-[10px] text-zinc-400 font-bold bg-white/10 px-1.5 py-0.5 rounded uppercase shrink-0 max-w-full select-none leading-none" title={sourceName}>
-                  <Globe className="w-3 h-3 text-zinc-400 shrink-0" />
-                  <span className="truncate">{formatSourceTag(sourceName)}</span>
-                </span>
-              </div>
-            )}
-          </div>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          {isEditMode && (
-            <div
-              className={cn(
-                "p-1 rounded-lg transition-all",
-                isFavorite ? "text-yellow-400 opacity-100" : "text-zinc-600 opacity-50"
-              )}
-            >
-              <Star className={cn("w-5 h-5", isFavorite && "fill-yellow-400")} />
-            </div>
-          )}
-          {isManageMode && !isUsb && (
-            <div
-              className="p-1.5 rounded-lg text-red-500 transition-all opacity-50 group-hover:opacity-100"
-            >
-              <Trash2 className="w-5 h-5" />
-            </div>
-          )}
-          {isLaunched && !isEditMode && !isManageMode && !isLoading && (
-            <div className="group/tooltip relative p-1 text-green-400">
-              <CheckCircle2 className="w-5 h-5" />
-              <div className="absolute bottom-full right-0 mb-2 px-2 py-1 bg-ps-black border border-white/10 shadow-lg text-xs font-bold text-white rounded opacity-0 group-hover/tooltip:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-50">
-                {t("app.dashboard.launched_tooltip", "Launched recently")}
-              </div>
-            </div>
-          )}
-          {isLoading && <Loader2 className="w-6 h-6 animate-spin text-ps-blue" />}
-        </div>
-      </div>
-      {isUsb && (
-        <div className="mt-1.5 text-[10px] text-zinc-500 font-medium truncate opacity-60 group-hover:opacity-100 transition-opacity z-10 select-none">
-          {safePath}
-        </div>
-      )}
+        {showIcon && <PayloadIcon icon={icon} name={name} className={tall ? 'w-[4.5rem] h-[4.5rem] mb-3' : 'w-14 h-14 mr-4'} />}
+        <span data-tile-text className={cn('block min-w-0', tall ? 'w-full' : 'flex-1')}>
+          <PayloadName path={path} displayName={name} version={version} hideVersion hideIcon wrap
+            className={cn('text-fg', large ? 'text-xl sm:text-2xl' : 'text-xl')} />
+          <span className="flex items-center mt-0.5 h-7 text-base leading-snug">{detail}</span>
+        </span>
       </button>
-      {(isEditMode && isFavorite) && (
-        <div className="absolute bottom-2 right-3 flex items-center gap-2 z-20">
-          <button
-            onClick={(e) => { if (canMoveLeft) handleMove(e, -1); }}
-            aria-label={t("app.dashboard.move_left", "Move Left")}
-            disabled={!canMoveLeft}
-            className="p-1.5 bg-ps-black border border-white/10 rounded-lg hover:bg-ps-blue/20 hover:border-ps-blue hover:text-ps-blue transition-colors disabled:opacity-30 disabled:pointer-events-none text-zinc-400"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-          <button
-            onClick={(e) => { if (canMoveRight) handleMove(e, 1); }}
-            aria-label={t("app.dashboard.move_right", "Move Right")}
-            disabled={!canMoveRight}
-            className="p-1.5 bg-ps-black border border-white/10 rounded-lg hover:bg-ps-blue/20 hover:border-ps-blue hover:text-ps-blue transition-colors disabled:opacity-30 disabled:pointer-events-none text-zinc-400"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
+      {mode === 'favorites' && isFavorite && (
+        <div className="grid grid-cols-2 gap-2 mt-2">
+          <IconButton icon={ArrowLeft} label={t("app.dashboard.move_left", "Move left")} disabled={!canMoveLeft} onClick={() => onMove(-1)} className="w-full" />
+          <IconButton icon={ArrowRight} label={t("app.dashboard.move_right", "Move right")} disabled={!canMoveRight} onClick={() => onMove(1)} className="w-full" />
         </div>
       )}
-      <div className="absolute inset-0 rounded-ps-xl bg-ps-blue/0 group-hover:bg-ps-blue/5 transition-colors z-0 pointer-events-none" />
     </div>
   )
 }
