@@ -572,6 +572,9 @@ static InstallResult install_candidate(const SlotMeta *current, const Candidate 
     if (strcmp(now_prefs.repo, c->repo)) { snprintf(result.message, sizeof(result.message), "Update source changed meanwhile"); goto done; }
     char dir[640];
     snprintf(dir, sizeof(dir), "%s/%s", PAYLOADS_STORAGE_DIR, current->slot_key);
+    char installed_path[sizeof(dir) + sizeof(current->filename) + 1], old_hash[65] = "";
+    snprintf(installed_path, sizeof(installed_path), "%s/%s", dir, current->filename);
+    int same_bytes = !compute_sha256_file(installed_path, old_hash) && !strcasecmp(old_hash, hash);
     SlotMeta *now_meta = malloc(sizeof(*now_meta));
     pthread_mutex_lock(&install_mutex);
     int replaced = !now_meta || slot_read_meta(dir, now_meta) || strcmp(now_meta->filename, current->filename) ||
@@ -591,7 +594,8 @@ static InstallResult install_candidate(const SlotMeta *current, const Candidate 
     snprintf(result.message, sizeof(result.message), "Updated %s → %s (%s)",
              current->version[0] ? current->version : "unknown", c->version,
              !strcmp(c->source, "upstream") ? "upstream release" : "catalog");
-    boot_guard_updated(current->slot_key, c->version);
+    /* A re-release of the running bytes is already proven. */
+    if (!same_bytes) boot_guard_updated(current->slot_key, c->version);
 done:
     free(meta);
     remove(part);
