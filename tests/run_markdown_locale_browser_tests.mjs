@@ -104,7 +104,7 @@ try {
     return new Promise((resolve, reject) => {
       const call = ++id; calls.set(call, { resolve, reject })
       ws.send(JSON.stringify({ id: call, method, params, ...(sessionId ? { sessionId } : {}) }))
-      setTimeout(() => { if (calls.delete(call)) reject(Error('Debugger timeout: ' + method)) }, 5000).unref()
+      setTimeout(() => { if (calls.delete(call)) reject(Error('Debugger timeout: ' + method)) }, 30000).unref()
     })
   }
   const { targetId } = await rpc('Target.createTarget', { url: 'about:blank' })

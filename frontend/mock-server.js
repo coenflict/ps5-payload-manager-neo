@@ -1,6 +1,6 @@
 import express from 'express';
 import { mutationPolicy } from './mock-policy.js';
-import { FIRMWARE, items, usb, autoloadList, processes, updates, github } from './mock-fixtures.js';
+import { CATALOG, FIRMWARE, items, usb, autoloadList, processes, updates, github } from './mock-fixtures.js';
 import fs from 'fs';
 import path from 'path';
 
@@ -84,7 +84,8 @@ const communityRepository = [
   }
 ];
 
-const firmwareOf = p => /^kstuff(-ng)?$/.test(p.name) ? { fw_min: 100, fw_max: 1360, fw: 'incompatible' } : { fw_min: 0, fw_max: 0, fw: 'unknown' };
+const firmwareOf = p => /^kstuff(-ng)?$|^garlic-savemgr$/.test(p.name) ? { fw_min: 100, fw_max: 1360, fw: 'incompatible' }
+  : /^(nanoDNS|ShadowMountPlus)$/.test(p.name) ? { fw_min: 100, fw_max: 1442, fw: 'ok' } : { fw_min: 0, fw_max: 0, fw: 'unknown' };
 
 let lastRepositoryUpdate = Math.floor(Date.now() / 1000);
 
@@ -174,7 +175,7 @@ app.get('/repository_payloads', (req, res) => {
       {
         id: 'default',
         name: 'Official Repository',
-        url: 'http://localhost:8081/test_repo.json',
+        url: CATALOG,
         last_update: lastRepositoryUpdate,
         error: false,
         icons_revision: 'mock-icons-v1',
@@ -201,7 +202,7 @@ app.post('/repository_refresh', (req, res) => {
       {
         id: 'default',
         name: 'Official Repository',
-        url: 'http://localhost:8081/test_repo.json',
+        url: CATALOG,
         last_update: lastRepositoryUpdate,
         error: false,
         icons_revision: 'mock-icons-v1',
@@ -255,16 +256,17 @@ app.post('/sources_remove', (req, res) => {
 });
 
 app.post('/repository_install', (req, res) => {
-  const { filename } = req.query;
-  if (!filename) {
-    return res.status(400).json({ ok: false, message: 'Missing filename' });
+  const { filename, id } = req.query, idOf = p => p.name.toLowerCase().replace(/[^a-z0-9._]+/g, '-');
+  const entry = [...remoteRepository, ...communityRepository].find(p => p.filename === filename || idOf(p) === id);
+  if (!entry) return res.status(400).json({ ok: false, message: 'Payload not found' });
+  if (updates.items.some(item => item.pinned && item.kind === 'repo' && item.slot.startsWith(`repo/${id}@`))) {
+    return res.json({ ok: false, blocked: 'pinned', message: `${entry.name} follows its own repository` });
   }
-  const entry = [...remoteRepository, ...communityRepository].find(p => p.filename === filename);
-  if (entry && firmwareOf(entry).fw === 'incompatible' && req.query.force !== '1') {
+  if (firmwareOf(entry).fw === 'incompatible' && req.query.force !== '1') {
     return res.json({ ok: false, blocked: 'incompatible', message: `${entry.name} ${entry.version} is for firmware 1.00 to 13.60, this console runs ${FIRMWARE}` });
   }
-  logs.push(`[PLDMGR] Repository install requested: ${filename}`);
-  res.json({ ok: true, message: `Installed ${filename}` });
+  logs.push(`[PLDMGR] Repository install requested: ${entry.filename}`);
+  res.json({ ok: true, message: `Installed ${entry.filename}` });
 });
 
 app.post('/set_config', (req, res) => {

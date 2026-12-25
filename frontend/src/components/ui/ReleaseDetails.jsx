@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, Loader2, Sparkles } from 'lucide-react';
+import { ChevronDown, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { fetchReleaseNotes } from '../../utils/releaseNotes';
 import { createRequestScope } from '../../utils/requestScope';
@@ -30,20 +30,19 @@ export default function ReleaseDetails({ payload, onMarkdownClick }) {
   }, [expanded, notes, payload]);
 
   return (
-    <details className="group mt-8 glass-panel rounded-2xl border border-white/10 bg-black/20 min-w-0 max-w-full overflow-hidden"
+    <details className="group panel mb-10 min-w-0 max-w-full overflow-hidden"
       onToggle={event => setExpanded(event.currentTarget.open)}>
-      <summary className="release-details-summary flex items-center gap-2 p-5 sm:p-6 list-none cursor-pointer text-lg sm:text-xl font-bold text-white focus-visible:outline-ps-blue">
-        <Sparkles className="w-5 h-5 text-ps-blue shrink-0" />
-        <span className="flex-1">{t('payload_detail.release_details', 'Release details')}</span>
-        <ChevronDown className="w-5 h-5 shrink-0 group-open:rotate-180 transition-transform" />
+      <summary className="release-details-summary plate flex items-center px-5 md:px-6 min-h-[4rem] list-none cursor-pointer rounded-tile font-display font-bold text-2xl text-fg">
+        <span className="flex-1 min-w-0">{t('payload_detail.release_details', 'Release details')}</span>
+        <ChevronDown className="w-6 h-6 ml-3 shrink-0 group-open:rotate-180" />
       </summary>
-      {expanded && <div className="px-5 pb-5 sm:px-6 sm:pb-6">
-        {loading ? <div className="flex items-center gap-2 text-sm text-zinc-400" role="status">
-          <Loader2 className="w-4 h-4 animate-spin" />
+      {expanded && <div className="px-5 pb-6 pt-4 md:px-6">
+        {loading ? <div className="flex items-center text-base text-dim" role="status">
+          <Loader2 className="w-5 h-5 mr-3 animate-spin" />
           {t('payload_detail.loading_release', 'Loading release details...')}
-        </div> : notes ? <div className="markdown-body text-sm min-w-0 max-w-full"
+        </div> : notes ? <div className="markdown-body min-w-0 max-w-[75ch]"
           onClick={onMarkdownClick} dangerouslySetInnerHTML={{ __html: parseMarkdown(notes) }} />
-          : <p className="text-sm text-zinc-500">{t('payload_detail.no_release_notes', 'No release notes available for this version.')}</p>}
+          : <p className="text-base text-dim">{t('payload_detail.no_release_notes', 'No release notes available for this version.')}</p>}
       </div>}
     </details>
   );

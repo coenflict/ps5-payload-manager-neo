@@ -1,10 +1,12 @@
+import process from 'node:process';
 // A PS5 on 14.23: the case the update rules are made for. Shapes follow the native API.
 export const FIRMWARE = '14.23';
-const OFFICIAL = 'https://itsplk.github.io/ps5-payloads-mirror/payloads.json';
+// The mock server's own copy of the catalog; installed items carry the same address.
+export const CATALOG = `http://localhost:${process.env.MOCK_PORT || 8081}/test_repo.json`;
 
 const repoItem = (id, name, version, author, filename = `${name}_${version}.elf`) => ({
   slot: `repo/${id}@46730479`, path: `/data/pldmgr/payloads/repo/${id}@46730479/${filename}`, kind: 'repo', filename,
-  id, source_url: OFFICIAL, source_name: 'Official Repository', name, version, checksum: 'e6c1babbfd5e1b766d12b659853b514b9faedf6333cbe8cb514b1a3e79b7ce39',
+  id, source_url: CATALOG, source_name: 'Official Repository', name, version, checksum: 'e6c1babbfd5e1b766d12b659853b514b9faedf6333cbe8cb514b1a3e79b7ce39',
   last_update: '2026-12-23', author, details_url: '', source: '', description: '',
 });
 const localItem = (folder, filename, version) => ({
