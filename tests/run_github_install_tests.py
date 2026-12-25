@@ -61,19 +61,23 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-github-') as temp:
     data = build / 'data'
     payloads = data / 'payloads'
     header = (ROOT / 'include/pldmgr.h').read_text().replace('/data/pldmgr', str(data))
+    header = re.sub(r'(#define REPOSITORY_SOURCE_URL\s*\\\s*)"[^"]+"', lambda m: m.group(1) + f'"{BASE}/catalog.json"', header)
+    check(BASE in header)
     (build / 'pldmgr.h').write_text(header)
     (build / 'assets_cacert_pem.h').write_text('static const unsigned char assets_cacert_pem[]={0};\nstatic const unsigned int assets_cacert_pem_len=0;\n')
     flags = shlex.split(os.environ.get('HOST_CC', 'clang')) + [
         '-std=c11', '-D_DEFAULT_SOURCE', '-g', '-O0', '-Wall', '-Wextra', '-pthread', '-ffunction-sections', '-fdata-sections',
         '-fno-omit-frame-pointer', '-fsanitize=address,undefined', '-I' + str(build), '-Iinclude',
-        f'-DPLDMGR_GITHUB_API="{BASE}/gh"', f'-DPLDMGR_GITHUB_DOWNLOAD="{BASE}/dl/"']
+        f'-DPLDMGR_GITHUB_API="{BASE}/gh"', f'-DPLDMGR_GITHUB_DOWNLOAD="{BASE}/dl/"',
+        '-DPLDMGR_NETWORK_WAIT_MS=300']
     sources = [f'src/{name}.c' for name in ['github_install', 'updater', 'upstream', 'boot_guard', 'channel', 'repository', 'sources',
                                             'slot', 'utils', 'json_helpers', 'sha256', 'config', 'firmware', 'unzip']]
     sources.append('tests/github_install_driver.c')
     objects = [str(build / (Path(name).stem + '.o')) for name in sources]
     # Unoptimised: a quarter of the compile time, with the same sanitizers.
     for i in range(0, len(sources), 4):
-        batch = [subprocess.Popen(flags + ['-c', src, '-o', obj], cwd=ROOT) for src, obj in zip(sources[i:i + 4], objects[i:i + 4])]
+        batch = [subprocess.Popen(flags + (['-Dpldmgr_get_local_ip=github_test_ip'] if src == 'src/updater.c' else []) +
+                                  ['-c', src, '-o', obj], cwd=ROOT) for src, obj in zip(sources[i:i + 4], objects[i:i + 4])]
         check(all([p.wait() == 0 for p in batch]), sources[i:i + 4])
     binary = build / 'github_tests'
     subprocess.run(flags + objects + ['-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections', '-lcurl', '-o', str(binary)], check=True)
@@ -233,6 +237,8 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-github-') as temp:
     check(answer['slot'] == 'local/shadowmountplus' and content(answer['slot']) == A and m['checksum'] == sha(A), (answer, m))
     check(m['filename'] == 'shadowmountplus_1.7beta14a.elf' and m['url'].endswith('.zip') and prefs(answer['slot'])['asset'] == 'SMP_*.zip', m)
 
+    answer_slot = answer['slot']
+
     # ── Refusals change nothing ───────────────────────────────
     before, settings = slots(), (data / 'updates.json').read_text()
     page = b'<html>not a payload</html>'
@@ -276,5 +282,16 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-github-') as temp:
     # Every slot shows up as a normal, tracked payload.
     items = {item['slot']: item for item in run('status', '')[0][1]['items']}
     check(set(items) == set(slots()) and items[slot]['repo'] == REPO and items[slot]['installed'] == 'v0.2-beta1', items.get(slot))
+
+    # ── Automatic updates take over from here ─────────────────
+    publish('dev/follow', ('v1.0', '2026-12-01', {'follow-v1.0.elf': A}, {}))
+    follow = install('dev/follow', 'follow-v1.0.elf')['slot']
+    items = {item['slot']: item for item in run('check', '')[0][1]['items']}
+    check(items[follow]['state'] == 'current' and items[follow]['upstream'] == 'dev/follow', items[follow])
+    check(items[answer_slot]['state'] == 'current', items[answer_slot])
+    publish('dev/follow', ('v1.1', '2026-12-02', {'follow-v1.1.elf': B}, {}), ('v1.0', '2026-12-01', {'follow-v1.0.elf': A}, {}))
+    items = {item['slot']: item for item in run('check', '')[0][1]['items']}
+    check(items[follow]['state'] == 'updated' and content(follow) == B and meta(follow)['version'] == 'v1.1', items[follow])
+    check(meta(follow)['last_update'] == '2026-12-02' and meta(follow)['url'].endswith('/v1.1/follow-v1.1.elf'), meta(follow))
 
 print(f'{checks} GitHub install checks passed')

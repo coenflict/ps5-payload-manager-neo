@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include "boot_guard.h"
 #include "config.h"
 #include "firmware.h"
@@ -20,7 +21,20 @@ void pldmgr_notify(const char *fmt, ...) { (void)fmt; }
 int pldmgr_autoload_update_config_entry(const char *old_key, const char *new_key) {
     return config_update_list_entry(AUTOLOAD_CONFIG_PATH, old_key, new_key);
 }
+int github_test_ip(char *buf, size_t size) { snprintf(buf, size, "192.0.2.10"); return 0; }
 int firmware_console(void) { return atoi(getenv("TEST_FIRMWARE") ? getenv("TEST_FIRMWARE") : "1423"); }
+
+/* A complete manual update pass over the installed slots. */
+static void update_pass(char *out, size_t size) {
+    CHECK(!updater_check_now());
+    for (int i = 0; i < 1500; i++) {
+        CHECK(updater_status_json(out, size));
+        if (strstr(out, "\"running\":false")) break;
+        usleep(20000);
+    }
+    updater_stop();
+    CHECK(updater_status_json(out, size) && strstr(out, "\"running\":false"));
+}
 
 /* Each argument pair is one command, all answered on their own line. */
 int main(int argc, char **argv) {
@@ -34,6 +48,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(cmd, "inspect-pre")) rc = github_inspect_json(arg, 1, out, sizeof(out));
         else if (!strcmp(cmd, "install")) rc = github_install_json(arg, out, sizeof(out));
         else if (!strcmp(cmd, "settings")) rc = updater_settings_json(arg);
+        else if (!strcmp(cmd, "check")) update_pass(out, sizeof(out));
         else if (!strcmp(cmd, "launch")) boot_guard_launching(arg);
         else if (!strcmp(cmd, "delete")) rc = slot_delete(arg);
         else if (!strcmp(cmd, "status")) CHECK(updater_status_json(out, sizeof(out)));
