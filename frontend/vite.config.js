@@ -57,6 +57,8 @@ export default defineConfig({
       '/sources_add': { target: mock, changeOrigin: false },
       '/sources_remove': { target: mock, changeOrigin: false },
       '/repository_payloads': { target: mock, changeOrigin: false },
+      '/repository_icons': { target: mock, changeOrigin: false },
+      '/repository_cache_clear': { target: mock, changeOrigin: false },
       '/repository_refresh': { target: mock, changeOrigin: false },
       '/repository_install': { target: mock, changeOrigin: false },
       '/github_': { target: mock, changeOrigin: false },
