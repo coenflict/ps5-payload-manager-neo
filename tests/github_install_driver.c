@@ -22,6 +22,9 @@ int pldmgr_autoload_update_config_entry(const char *old_key, const char *new_key
     return config_update_list_entry(AUTOLOAD_CONFIG_PATH, old_key, new_key);
 }
 int github_test_ip(char *buf, size_t size) { snprintf(buf, size, "192.0.2.10"); return 0; }
+/* Supplied by main.c on the console. */
+long boot_guard_boot_time(void);
+long boot_guard_boot_time(void) { return 0; }
 int firmware_console(void) { return atoi(getenv("TEST_FIRMWARE") ? getenv("TEST_FIRMWARE") : "1423"); }
 
 /* A complete manual update pass over the installed slots. */
