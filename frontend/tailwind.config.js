@@ -37,7 +37,7 @@ export default {
       },
       fontFamily: {
         display: ['"Sofia Sans Condensed"', 'system-ui', 'sans-serif'],
-        sans: ['system-ui', '-apple-system', '"Segoe UI"', 'Roboto', 'sans-serif'],
+        sans: ['"Sofia Sans"', 'system-ui', '-apple-system', '"Segoe UI"', 'Roboto', 'sans-serif'],
       },
     },
   },

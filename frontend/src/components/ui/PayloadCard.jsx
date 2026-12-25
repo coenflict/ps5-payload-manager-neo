@@ -18,7 +18,7 @@ const PayloadCard = ({ payload, onClick, statusInfo, isUpdate: isUpdateProp, isI
 
   return (
     <button type="button" onClick={onClick} data-payload={payload.id || payload.filename}
-      className="plate group w-full min-w-0 h-full flex items-center p-3 pr-4 text-left bg-bay border border-transparent rounded-tile">
+      className="plate tile group w-full min-w-0 h-full flex items-center p-3 pr-4 text-left bg-bay border border-transparent rounded-tile">
       <PayloadIcon icon={payload.icon} name={payload.filename} className="w-12 h-12 sm:w-14 sm:h-14 rounded-control" />
       <span className="block ml-3 sm:ml-4 flex-1 min-w-0">
         <PayloadName path={payload.filename} hideVersion hideIcon displayName={payload.name} className="font-display text-xl text-fg" />

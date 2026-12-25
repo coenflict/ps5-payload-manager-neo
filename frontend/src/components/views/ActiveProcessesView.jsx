@@ -101,7 +101,8 @@ const ActiveProcessesView = ({ addToast, showConfirm }) => {
           if (controller.aborted) return
           addToast(t("active_processes.kill_error", "Error killing {{name}}", { name: proc.name }), "error")
         }
-      }
+      },
+      t("active_processes.kill_button", "Kill")
     )
   }
 

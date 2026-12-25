@@ -19,9 +19,10 @@ import { firmwareMismatch } from './utils/catalog'
 // UI Components
 import Toast from './components/ui/Toast'
 import Modal from './components/ui/Modal'
+import ShellEdge from './components/ui/ShellEdge'
 import NavButton from './components/ui/NavButton'
 import Button, { IconButton } from './components/ui/Button'
-import { Chip } from './components/ui/Status'
+import Status, { Chip } from './components/ui/Status'
 import PayloadIcon from './components/ui/PayloadIcon'
 import PayloadName from './components/ui/PayloadName'
 import LogoIcon from './components/ui/LogoIcon'
@@ -437,8 +438,8 @@ function App() {
     if (!slotOrFilename) return
     const name = customName || slotOrFilename
     showConfirm(
-      t("app.modals.delete_payload.title", "Delete Payload"),
-      t("app.modals.delete_payload.message", "Are you sure you want to remove {{fileName}}?", { fileName: name }),
+      t("app.modals.delete_payload.title", "Remove {{fileName}}?", { fileName: name }),
+      t("app.modals.delete_payload.message", "Its file is deleted from the console."),
       async () => {
         const res = await mutationFetch(`/manage:delete?slot=${encodeURIComponent(slotOrFilename)}`)
         if (!res.ok) {
@@ -447,7 +448,8 @@ function App() {
         }
         refreshPayloads()
         addToast(t("app.toasts.payload_removed", "{{fileName}} removed", { fileName: name }))
-      }
+      },
+      t("app.dashboard.remove_action", "Remove")
     )
   }
 
@@ -704,13 +706,13 @@ function App() {
 
   if (isOffline) {
     return (
-      <div className="min-h-screen bg-core text-fg flex items-center p-6 md:p-16">
-        <div className="max-w-2xl flex">
-          <span className="status-light !h-auto self-stretch" data-tone="fault" />
-          <div className="ml-6">
-            <h1 className="text-4xl md:text-5xl leading-none mb-4">{t("app.offline.title", "Payload Manager is not running...")}</h1>
-            <p className="text-xl text-dim leading-relaxed">{t("app.offline.message_1", "Please ensure you have loaded")} <strong className="text-fg">pldmgr.elf</strong> {t("app.offline.message_2", "on your PS5 before launching this application.")}</p>
-            <Button look="primary" className="mt-8" onClick={() => window.location.reload()}>{t("app.offline.retry", "Try again")}</Button>
+      <div className="room min-h-screen text-fg flex" data-tone="fault">
+        <div className="shell relative shrink-0 w-3 md:w-[14vw]"><ShellEdge tone="fault" className="md:!w-[7vw]" /></div>
+        <div className="flex-1 min-w-0 flex items-center pl-16 pr-6 py-10 md:pl-[13vw] md:pr-16">
+          <div className="max-w-3xl">
+            <h1 className="text-4xl md:text-6xl leading-none mb-5">{t("app.offline.title", "Payload Manager is not running")}</h1>
+            <p className="text-xl md:text-2xl text-dim leading-relaxed">{t("app.offline.message_1", "Load")} <strong className="text-fg font-semibold">pldmgr.elf</strong> {t("app.offline.message_2", "on your PS5 first, then open this app again.")}</p>
+            <Button look="primary" className="mt-8 min-h-[3.5rem] px-8 text-xl" onClick={() => window.location.reload()}>{t("app.offline.retry", "Try again")}</Button>
           </div>
         </div>
       </div>
@@ -729,10 +731,10 @@ function App() {
   const attention = waiting + failed
   const navItems = [
     { id: 'dashboard', icon: LayoutDashboard, label: t("app.nav.dashboard", "Dashboard"), mobileLabel: t("app.nav.home_mobile", "Home") },
-    { id: 'storage', icon: Database, label: t("app.nav.storage", "Get Payloads"), mobileLabel: t("app.nav.manage_mobile", "Get") },
+    { id: 'storage', icon: Database, label: t("app.nav.storage", "Get payloads"), mobileLabel: t("app.nav.manage_mobile", "Get") },
     { id: 'updates', icon: RefreshCw, label: t("app.nav.updates", "Updates"), mobileLabel: t("app.nav.updates", "Updates"), badge: attention, badgeLabel: t("app.nav.updates_waiting", "Payloads that need your attention: {{total}}", { total: attention }) },
     { id: 'autoload', icon: ListOrdered, label: t("app.nav.autoload", "Autoload"), mobileLabel: t("app.nav.auto_mobile", "Auto") },
-    { id: 'processes', icon: Cpu, label: t("app.nav.processes", "Active Processes") },
+    { id: 'processes', icon: Cpu, label: t("app.nav.processes", "Active processes") },
     { id: 'settings', icon: Settings, label: t("app.nav.settings", "Settings"), mobileLabel: t("app.nav.settings", "Settings") },
     { id: 'donate', icon: Heart, label: t("app.nav.donate", "Donate") },
   ]
@@ -741,9 +743,10 @@ function App() {
 
   return (
     <div className={cn(
-      "min-h-screen bg-core text-fg flex",
+      "min-h-screen text-fg flex",
       isPS5 ? "flex-row overflow-hidden" : "flex-col md:flex-row md:overflow-hidden"
     )}>
+      <div className="room fixed inset-0" data-tone={tone} aria-hidden="true" />
       {/* Toast Container */}
       <div data-toast-container className="fixed top-4 right-4 left-4 md:top-8 md:right-8 md:left-auto md:w-[420px] z-[2000] flex flex-col space-y-3 pointer-events-none max-h-[calc(100vh-2rem)] md:max-h-[calc(100vh-4rem)] overflow-y-auto hide-scrollbar">
         {toasts.map(t => (
@@ -752,7 +755,7 @@ function App() {
       </div>
 
       {/* Modals */}
-      <Modal show={downloadModal.show} title={t("app.modals.installing.title", "Installing Payload")} onClose={() => { }}>
+      <Modal show={downloadModal.show} title={t("app.modals.installing.title", "Installing payload")} onClose={() => { }}>
         <div className="flex justify-between items-baseline mb-3">
           <span className="font-display font-bold text-2xl text-fg min-w-0 truncate">{downloadModal.name}</span>
           <span className="text-fg font-semibold ml-4">{downloadModal.progress}%</span>
@@ -778,7 +781,7 @@ function App() {
 
       <Modal
         show={uploadConflictModal.show}
-        title={t("app.modals.overwrite.title", "Upload Payload")}
+        title={t("app.modals.overwrite.title", "Upload payload")}
         onClose={() => setUploadConflictModal({ show: false, file: null, folderName: '' })}
         footer={
           <>
@@ -798,7 +801,7 @@ function App() {
       </Modal>
 
       {/* Side rail: the console's white plate, with the status light along its edge */}
-      <aside className={cn("bg-shell text-ink flex-col h-screen shrink-0 px-4 py-5", isPS5 ? "flex" : "hidden md:flex", sidebarExpanded ? "w-64" : "w-20 px-3")}>
+      <aside className={cn("shell text-ink relative z-[90] flex-col h-screen shrink-0 px-4 py-5", isPS5 ? "flex" : "hidden md:flex", sidebarExpanded ? "w-64" : "w-20 px-3")}>
         <div className={cn("flex items-center h-12 mb-8", sidebarExpanded ? "justify-between" : "justify-center")}>
           {sidebarExpanded && (
             <div className="flex items-center min-w-0">
@@ -815,7 +818,9 @@ function App() {
             <Menu className="w-6 h-6" />
           </button>
         </div>
-        <nav className="flex-1 space-y-1.5 overflow-y-auto hide-scrollbar -m-1 p-1">
+        <nav className="relative flex-1 space-y-1.5 overflow-y-auto hide-scrollbar -m-1 p-1">
+          <span aria-hidden="true" className="nav-pill absolute left-1 right-1 top-0 h-14 rounded-control bg-ink"
+            style={{ transform: `translateY(${Math.max(0, navItems.findIndex(item => item.id === activeNav)) * 3.875}rem)` }} />
           {navItems.map(item => (
             <NavButton key={item.id} rail expanded={sidebarExpanded} active={activeNav === item.id} onClick={() => navigate(item.id)} {...item} />
           ))}
@@ -826,14 +831,14 @@ function App() {
             {selfUpdate?.running_version && <><dt>{t("app.nav.version", "Version")}</dt><dd className="text-ink font-semibold text-right truncate">{selfUpdate.running_version}</dd></>}
           </dl>
         )}
+        <ShellEdge tone={tone} />
       </aside>
-      <div className={cn("seam seam-v h-screen", isPS5 ? "" : "hidden md:block")} data-tone={tone} aria-hidden="true" />
 
       {/* Phone: the same plate and light along the bottom */}
       {!isPS5 && (
         <div className="fixed bottom-0 inset-x-0 z-[100] md:hidden">
-          <div className="seam seam-h" data-tone={tone} aria-hidden="true" />
-          <nav className="bg-shell flex items-center px-1.5 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))]">
+          <ShellEdge side="top" tone={tone} />
+          <nav className="shell relative flex items-center px-1.5 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))]">
             {navItems.filter(item => item.mobileLabel).map(({ mobileLabel, ...item }) => (
               <NavButton key={item.id} active={activeNav === item.id || (item.id === 'settings' && ['processes', 'donate'].includes(activeNav))} onClick={() => navigate(item.id)} {...item} label={mobileLabel} />
             ))}
@@ -850,11 +855,11 @@ function App() {
           "max-w-[1800px] mx-auto w-full min-w-0 flex flex-col",
           view === 'autoload'
             ? (isPS5
-                ? "pt-8 px-12 pb-6 flex-1 min-h-0 overflow-hidden"
-                : "pt-6 px-5 pb-28 md:pt-8 md:px-12 md:pb-6 md:flex-1 md:min-h-0 md:overflow-hidden")
+                ? "pt-8 px-16 pb-6 flex-1 min-h-0 overflow-hidden"
+                : "pt-6 px-5 pb-28 md:pt-8 md:px-16 md:pb-6 md:flex-1 md:min-h-0 md:overflow-hidden")
             : (isPS5
-                ? "pt-12 px-12 pb-12 flex-1 overflow-y-auto"
-                : "pt-6 px-5 pb-32 md:pt-12 md:px-12 md:pb-12 md:flex-1 md:overflow-y-auto")
+                ? "pt-12 px-16 pb-12 flex-1 overflow-y-auto"
+                : "pt-6 px-5 pb-32 md:pt-12 md:px-16 md:pb-12 md:flex-1 md:overflow-y-auto")
         )}>
           <ErrorBoundary title={t("app.error.view_error", "This page could not be shown")} canDismiss>
           {view === 'dashboard' && (
@@ -983,38 +988,39 @@ function App() {
       </div>
 
       {loading && (
-        <div className="fixed inset-0 bg-core z-[9999] flex items-center justify-center px-6" role="status" aria-live="polite">
-          <div className="w-full max-w-2xl flex items-center">
-            <span className="status-light !w-1.5 !h-auto self-stretch" data-tone="working" />
+        <div className="room fixed inset-0 z-[9999] flex" data-tone="working" role="status" aria-live="polite">
+          <div className="shell relative shrink-0 w-3 md:w-[14vw]"><ShellEdge tone="working" className="md:!w-[7vw]" /></div>
+          <div className="flex-1 min-w-0 flex flex-col md:flex-row items-start md:items-center justify-center md:justify-start pl-16 pr-6 md:pl-[13vw] md:pr-16">
             <PayloadIcon
               icon={activeLoadingPayload?.icon}
               name={activeLoadingPayload?.path?.split('/').pop() || activeLoadingPayload?.name}
-              className="ml-8 w-24 h-24 md:w-32 md:h-32"
+              className="lit w-32 h-32 md:w-[13vw] md:h-[13vw] !rounded-3xl"
             />
-            <div className="ml-6 md:ml-8 min-w-0 flex-1">
-              <p className="text-lg text-light font-semibold mb-1">{t("app.loading.title", "Launching...")}</p>
+            <div className="mt-8 md:mt-0 md:ml-12 min-w-0 w-full md:flex-1">
+              <Status tone="working" className="text-xl md:text-2xl">{t("app.loading.title", "Launching")}</Status>
               <PayloadName
                 path={activeLoadingPayload?.path}
-                displayName={activeLoadingPayload?.name || t("app.loading.title", "Launching...")}
+                displayName={activeLoadingPayload?.name || t("app.loading.title", "Launching")}
                 version={activeLoadingPayload?.version}
-                hideVersion hideIcon
-                className="font-display text-3xl md:text-5xl leading-tight"
+                hideVersion hideIcon wrap
+                className="mt-2 text-4xl md:text-6xl leading-tight"
               />
-              <div className="flex flex-wrap gap-2 mt-3">
-                {activeLoadingPayload?.version && <Chip>{activeLoadingPayload.version}</Chip>}
-                {activeLoadingPayload?.sourceName && <Chip title={activeLoadingPayload.sourceName}>{formatSourceTag(activeLoadingPayload.sourceName)}</Chip>}
+              <div className="flex flex-wrap -ml-2 mt-3">
+                {activeLoadingPayload?.version && <Chip className="ml-2 mt-1 !text-lg">{activeLoadingPayload.version}</Chip>}
+                {activeLoadingPayload?.sourceName && <Chip title={activeLoadingPayload.sourceName} className="ml-2 mt-1 !text-lg">{formatSourceTag(activeLoadingPayload.sourceName)}</Chip>}
               </div>
             </div>
           </div>
         </div>
       )}
       {showLogs && (
-        <div className="fixed inset-0 z-[9999] bg-core flex flex-col">
-          <div className="on-plate flex items-center justify-between px-6 py-4 md:px-8 shrink-0">
+        <div className="room fixed inset-0 z-[9999] flex flex-col" data-tone={tone}>
+          <div className="shell on-plate relative z-10 flex items-center justify-between px-5 pt-4 pb-2 md:px-8 shrink-0">
             <h3 className="text-3xl leading-none">{t("app.logs.title", "Logs")}</h3>
             <IconButton icon={X} label={t("app.logs.close", "Close logs")} onClick={() => setShowLogs(false)} />
+            <ShellEdge side="bottom" tone={tone} />
           </div>
-          <div className="flex-1 overflow-hidden">
+          <div className="flex-1 min-h-0 overflow-hidden pt-5">
             <LogViewer logs={logs} />
           </div>
         </div>

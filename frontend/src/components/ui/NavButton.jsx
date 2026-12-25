@@ -15,7 +15,7 @@ const NavButton = ({ active, onClick, icon: _Icon, label, rail, expanded, badge 
     className={cn(
       'relative flex items-center w-full h-14 rounded-control font-display font-bold text-xl text-left',
       expanded ? 'px-4 space-x-4' : 'justify-center',
-      active ? 'bg-ink text-[#F4F6FB]' : 'text-ink hover:bg-white'
+      active ? 'text-[#F4F6FB]' : 'text-ink hover:bg-white'
     )}
   >
     <_Icon className="w-6 h-6 shrink-0" strokeWidth={active ? 2.25 : 1.9} />

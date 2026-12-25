@@ -62,7 +62,7 @@ class ErrorBoundary extends React.Component {
       const details = `${errorStack || errorMessage}${componentStack ? `\n\nComponents:${componentStack}` : ''}`;
 
       // Plain English on purpose: the translations may be what failed.
-      return h('div', { role: 'alert', className: 'min-h-full bg-core text-fg p-6 md:p-12' },
+      return h('div', { role: 'alert', className: 'min-h-full text-fg p-6 md:p-12' },
         h('div', { className: 'max-w-4xl mx-auto flex' },
           h('span', { className: 'status-light !h-auto', 'data-tone': 'fault', 'aria-hidden': true }),
           h('div', { className: 'ml-6 min-w-0 flex-1' },

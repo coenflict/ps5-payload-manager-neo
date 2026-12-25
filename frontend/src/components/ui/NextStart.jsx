@@ -71,7 +71,7 @@ const NextStart = ({ items, itemsLoading, config, onNavigate }) => {
             return (
               <React.Fragment key={`${index}:${step.token}`}>
                 {step.pauseMs > 0 && (
-                  <li data-pause className={cn('shrink-0 md:w-16 flex md:flex-col text-sm leading-tight text-faint md:text-center', index >= phoneShown && 'hidden md:flex')}>
+                  <li data-pause className={cn('shrink-0 md:w-20 flex md:flex-col text-sm leading-tight text-faint md:text-center', index >= phoneShown && 'hidden md:flex')}>
                     <span className="block shrink-0 w-1 md:w-full md:h-1 bg-line" aria-hidden="true" />
                     <span className="block pl-3 py-1 md:p-0 md:pt-3.5 md:px-1">{t("app.dashboard.pause", "{{seconds}} s pause", { seconds: step.pauseMs / 1000 })}</span>
                   </li>

@@ -21,7 +21,7 @@ const Modal = ({ show, title, children, onClose, footer }) => {
     <div className="fixed inset-0 z-[1000] flex items-center justify-center p-4 md:p-8">
       <div className="absolute inset-0 bg-[#04070F]/80" onClick={onClose} />
       <div ref={boxRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined}
-        className="on-plate relative w-full max-w-xl max-h-full overflow-y-auto p-6 md:p-8 rounded-tile !outline-none">
+        className="on-plate shell modal relative w-full max-w-xl max-h-full overflow-y-auto p-6 md:p-8 rounded-tile !outline-none">
         <h3 className="text-3xl leading-tight mb-4">{title}</h3>
         <div className="text-dim text-lg leading-relaxed">{children}</div>
         {footer && <div className="flex flex-wrap justify-end gap-3 mt-8">{footer}</div>}

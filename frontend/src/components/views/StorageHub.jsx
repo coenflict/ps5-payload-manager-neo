@@ -497,7 +497,7 @@ const StorageHub = ({
         const open = waiting ? () => onNavigate('updates') : entry && (() => handlePayloadSelect({ payload: entry, srcId: entry.source_id, srcUrl: entry.source_url }))
         return (
           <div key={item.slot} className="flex items-stretch min-w-0" data-installed={item.slot}>
-            {open ? <button type="button" className={cn('plate', rowClass)} onClick={open}>{content}</button> : <div className={rowClass}>{content}</div>}
+            {open ? <button type="button" className={cn('plate tile', rowClass)} onClick={open}>{content}</button> : <div className={rowClass}>{content}</div>}
             <IconButton icon={Trash2} look="danger" label={t("storage_hub.remove_name", "Remove {{name}}", { name })} className="ml-1 h-auto border-transparent rounded-tile"
               onClick={() => onDelete(item.slot, name)} />
           </div>

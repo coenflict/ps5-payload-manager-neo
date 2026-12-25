@@ -19,7 +19,7 @@ const PayloadButton = ({
     icon: Star, text: isFavorite ? t("app.dashboard.favorite_in", "In favorites") : t("app.dashboard.favorite_add", "Add to favorites"),
   } : mode === 'remove' && !isUsb ? { icon: Trash2, text: t("app.dashboard.remove_action", "Remove"), danger: true } : null
 
-  const detail = isLoading ? <Status tone="working">{t("app.loading.title", "Launching...")}</Status>
+  const detail = isLoading ? <Status tone="working">{t("app.loading.title", "Launching")}</Status>
     : action ? (
       <span className={cn('flex items-center min-w-0 font-semibold', tall && 'text-sm sm:text-base', action.danger ? 'text-fault' : 'text-dim')}>
         <action.icon className={cn('w-5 h-5 mr-2 shrink-0', mode === 'favorites' && isFavorite && 'fill-current')} />
@@ -48,7 +48,7 @@ const PayloadButton = ({
         disabled={isLoading || (mode === 'remove' && isUsb)}
         title={isUsb ? path : undefined}
         className={cn(
-          'plate group flex-1 w-full min-w-0 flex text-left bg-bay border border-transparent rounded-tile disabled:cursor-default',
+          'plate tile group flex-1 w-full min-w-0 flex text-left bg-bay border border-transparent rounded-tile disabled:cursor-default',
           tall ? 'flex-col justify-between p-4 min-h-[10rem]' : 'items-center px-4 py-1.5 min-h-[6rem]',
           mode && 'border-line', isLoading && 'is-on', mode === 'remove' && isUsb && 'opacity-50'
         )}

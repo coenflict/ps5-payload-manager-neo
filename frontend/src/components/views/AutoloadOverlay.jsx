@@ -6,6 +6,7 @@ import { useRepository } from '../../contexts/RepositoryContext'
 import { useUpdates } from '../../contexts/UpdatesContext'
 import Button from '../ui/Button'
 import LightTrack from '../ui/LightTrack'
+import ShellEdge from '../ui/ShellEdge'
 import PayloadIcon from '../ui/PayloadIcon'
 import Status, { Chip } from '../ui/Status'
 import { autoloadPhase, autoloadSequenceItems, autoloadDisplay, autoloadDelayDisplay } from '../../utils/autoloadProgress'
@@ -49,8 +50,8 @@ function payloadMetadata(token, items, repository) {
   }
 }
 
-// The first thing on screen after every jailbreak. One line of light carries the whole sequence, from the
-// start delay at the top to the last payload. The list scrolls inside itself; the figure and the button stay.
+// The first thing on screen after every jailbreak. The plate says where the start stands and
+// how to stop it. Beside it one thread of light runs through the sequence, from the start delay to the last payload.
 const AutoloadOverlay = ({ status, items = [], itemsLoading = false, onCancel, onFinish, autoReturn = false }) => {
   const { t } = useTranslation()
   const repository = useRepository()
@@ -128,15 +129,17 @@ const AutoloadOverlay = ({ status, items = [], itemsLoading = false, onCancel, o
     ? t('autoload_overlay.reason_missing', 'It is no longer on the console. Install it again or remove it from the sequence.')
     : t('autoload_overlay.reason_launch', 'The console could not start it. The logs in Settings say more.')
 
+  const tone = !isDone ? 'working' : status.failed > 0 ? 'fault' : hasIssues ? 'held' : 'ok'
   let position = 0
   return (
-    <div data-autoload-overlay className="fixed inset-0 bg-core text-fg z-[9999] overflow-y-auto">
-      <div className="h-full min-h-[20rem] grid grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] md:grid-cols-[minmax(0,9fr)_minmax(0,11fr)] md:grid-rows-[1fr_auto_auto_1fr]">
-        <div className="px-5 pt-6 pb-4 md:p-0 md:pl-[5vw] md:pr-8 md:col-start-1 md:row-start-2 min-w-0">
+    <div data-autoload-overlay data-tone={tone} className="room fixed inset-0 text-fg z-[9999] overflow-y-auto">
+      <div className="relative h-full min-h-[20rem] flex flex-col md:flex-row">
+        {/* The console's plate, wide open. Its light says how the whole sequence is doing. */}
+        <div className="shell on-plate relative z-10 shrink-0 md:w-[42%] flex flex-col md:justify-center px-5 pt-6 pb-5 md:py-0 md:pl-[5vw] md:pr-6">
           <h2 role="status" className="text-3xl md:text-[3.4vw] leading-tight md:leading-[1.05] md:min-h-[2.1em] flex items-end">
             <span className="min-w-0 break-words line-clamp-2">{title}</span>
           </h2>
-          <p data-overlay-figure className="font-display font-bold tabular-nums leading-none mt-1 md:mt-4 -ml-[0.07em] text-8xl md:text-[14vw]">
+          <p data-overlay-figure className="font-display font-bold tabular-nums leading-none mt-1 md:mt-4 -ml-[0.07em] text-8xl md:text-[16vw]">
             {isCountdown ? Math.ceil(displayedMs / 1000) : <>{isDone && hasIssues ? Math.min(total, status.successful || 0) : done}<span className="text-[0.42em] text-faint">/{total}</span></>}
           </p>
           <div className="mt-2 md:mt-5 text-lg md:text-2xl leading-snug text-dim md:min-h-[2.75em] max-w-[34rem]">
@@ -148,11 +151,17 @@ const AutoloadOverlay = ({ status, items = [], itemsLoading = false, onCancel, o
               </p>
             )}
           </div>
+          <Button look={isDone ? 'primary' : 'secondary'} onClick={isDone ? onFinish : onCancel} autoFocus={!isDone}
+            className="mt-4 md:mt-6 md:self-start md:min-w-[18rem] min-h-[3.5rem] md:min-h-[4rem] md:px-8 text-xl md:text-2xl">
+            {isDone ? t('autoload_overlay.return_btn', 'Return to dashboard') : t('autoload_overlay.abort_btn', 'Abort autoload')}
+          </Button>
+          <ShellEdge tone={tone} className="hidden md:block !w-[7vw]" />
+          <ShellEdge side="bottom" tone={tone} className="md:hidden" />
         </div>
 
-        <div ref={listRef} className="relative min-w-0 min-h-0 overflow-y-auto flex flex-col pr-5 md:pr-[4vw] md:col-start-2 md:row-start-1 md:row-span-4">
-          <div className="flex-1 min-h-[1.5rem] md:min-h-[4rem] flex">
-            <LightTrack glow className="ml-12 md:ml-20" data-start-fill tone={isCountdown ? 'working' : 'ok'}
+        <div ref={listRef} className="relative flex-1 min-w-0 min-h-0 overflow-y-auto flex flex-col pr-5 md:pl-[5vw] md:pr-[4vw]">
+          <div className="mt-auto pt-6 shrink-0 h-14 md:h-24 flex">
+            <LightTrack className="ml-12 md:ml-20 rounded-t-full overflow-hidden" data-start-fill tone={isCountdown ? 'working' : 'ok'}
               fill={isCountdown ? (delayMs ? 1 - displayedMs / delayMs : 1) : 1} />
           </div>
           {entries.map(entry => {
@@ -160,7 +169,7 @@ const AutoloadOverlay = ({ status, items = [], itemsLoading = false, onCancel, o
             if (isDelay) {
               return <div key={`${index}:${token}`} data-active={active} data-processed={processed} data-sequence-index={index} data-delay-index={index}
                 className="flex shrink-0 min-h-[2.5rem] md:min-h-[3.25rem]">
-                <LightTrack glow data-delay-fill className="ml-12 md:ml-20" tone={active ? 'working' : 'ok'} fill={processed ? 1 : active ? delayProgress : 0} />
+                <LightTrack data-delay-fill className="ml-12 md:ml-20" tone={active ? 'working' : 'ok'} fill={processed ? 1 : active ? delayProgress : 0} />
                 <div className={cn('relative flex items-center min-w-0 flex-1 pl-5 md:pl-8 text-base md:text-lg', active ? 'text-light font-semibold' : processed ? 'text-dim' : 'text-faint')}>
                   <span className="truncate">{t('autoload.delay_item', '{{seconds}} s delay', { seconds: entry.durationMs / 1000 })}</span>
                   {active && <span className="ml-auto pl-4 shrink-0 font-display font-bold tabular-nums text-2xl md:text-3xl">{(Math.ceil(delayRemaining / 100) / 10).toFixed(1)}</span>}
@@ -172,7 +181,7 @@ const AutoloadOverlay = ({ status, items = [], itemsLoading = false, onCancel, o
             return <div key={`${index}:${token}`} data-active={active} data-processed={processed} data-failed={failed} data-sequence-index={index} data-payload-index={index}
               className="flex shrink-0 min-h-[4.5rem] md:min-h-[5.5rem]">
               <span className={cn('w-12 md:w-20 pr-3 md:pr-6 shrink-0 self-center text-right font-display font-bold tabular-nums text-xl md:text-3xl', active || processed ? 'text-fg' : 'text-faint')}>{position}</span>
-              <LightTrack glow tone={failed ? 'fault' : active ? 'working' : skipped ? 'idle' : 'ok'} fill={active || processed ? 1 : 0} />
+              <LightTrack tone={failed ? 'fault' : active ? 'working' : skipped ? 'idle' : 'ok'} fill={active || processed ? 1 : 0} />
               <div className="relative flex items-center min-w-0 flex-1 py-2 pl-5 md:pl-8">
                 {metadataLoading && !meta.icon
                   ? <div data-icon-pending className="w-11 h-11 md:w-14 md:h-14 rounded-control bg-fill shrink-0" />
@@ -197,16 +206,9 @@ const AutoloadOverlay = ({ status, items = [], itemsLoading = false, onCancel, o
               </div>
             </div>
           })}
-          <div className="flex-1 min-h-[1.5rem] md:min-h-[4rem] flex">
-            <LightTrack glow className="ml-12 md:ml-20" fill={isDone ? 1 : 0} fillClassName="transition-[height] duration-700 ease-out motion-reduce:transition-none" />
+          <div className="mb-auto pb-6 shrink-0 h-14 md:h-24 flex">
+            <LightTrack className="ml-12 md:ml-20 rounded-b-full overflow-hidden" fill={isDone ? 1 : 0} fillClassName="transition-[height] duration-700 ease-out motion-reduce:transition-none" />
           </div>
-        </div>
-
-        <div className="px-5 py-4 md:p-0 md:pl-[5vw] md:pr-8 md:pt-6 md:col-start-1 md:row-start-3">
-          <Button look={isDone ? 'primary' : 'secondary'} onClick={isDone ? onFinish : onCancel} autoFocus={!isDone}
-            className="w-full md:w-auto md:min-w-[18rem] min-h-[3.5rem] md:min-h-[4rem] md:px-8 text-xl md:text-2xl">
-            {isDone ? t('autoload_overlay.return_btn', 'Return to dashboard') : t('autoload_overlay.abort_btn', 'Abort autoload')}
-          </Button>
         </div>
       </div>
     </div>

@@ -510,9 +510,9 @@ try {
         assert.equal(await evaluate(`document.querySelector('.markdown-body pre').scrollWidth > document.querySelector('.markdown-body pre').clientWidth`), true, 'wide code should scroll within the README')
       }
       await clickText('Remove Payload')
-      await eventually(() => evaluate(`document.body.textContent.includes('Are you sure you want to remove Example Payload?')`), 'remove did not request confirmation')
+      await eventually(() => evaluate(`document.body.textContent.includes('Remove Example Payload?')`), 'remove did not request confirmation')
       assert.equal(deletedSlots.length, 0, 'remove ran before confirmation')
-      await clickText('Confirm')
+      await evaluate(`Array.from(document.querySelectorAll('[role="dialog"] button')).find(b => b.textContent === 'Remove').click()`)
       await eventually(() => deletedSlots.length === 1, 'confirmed removal did not reach the server')
       assert.equal(deletedSlots[0], 'repo/demo@bbabc123')
       await eventually(() => hasButton('Install'), 'details did not update after removal')

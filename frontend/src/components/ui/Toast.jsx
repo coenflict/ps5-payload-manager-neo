@@ -12,7 +12,7 @@ const Toast = ({ message, type = 'success', onClose }) => {
   }, [])
 
   return (
-    <div role={type === 'success' ? 'status' : 'alert'} className="on-plate relative shrink-0 flex items-start p-4 rounded-tile pointer-events-auto">
+    <div role={type === 'success' ? 'status' : 'alert'} className="on-plate shell modal relative shrink-0 flex items-start p-4 rounded-tile pointer-events-auto">
       {type === 'success' ? <CheckCircle2 className="w-6 h-6 shrink-0" /> : <AlertTriangle className="w-6 h-6 shrink-0 text-fault" />}
       <span className="ml-3 min-w-0 break-words text-lg font-semibold leading-snug">{message}</span>
     </div>

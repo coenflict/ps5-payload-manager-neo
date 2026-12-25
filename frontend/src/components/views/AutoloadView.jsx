@@ -356,7 +356,7 @@ const AutoloadView = ({
                   type="button"
                   onClick={() => addPayload(item.slot)}
                   disabled={blocked}
-                  className="plate bg-bay border border-transparent rounded-tile w-full min-h-[4.5rem] px-4 py-2.5 flex items-center text-left"
+                  className="plate tile bg-bay border border-transparent rounded-tile w-full min-h-[4.5rem] px-4 py-2.5 flex items-center text-left"
                 >
                   <PayloadIcon icon={meta.icon} name={meta.iconName} className={cn('w-11 h-11 md:w-12 md:h-12 !rounded-control mr-4', blocked && 'opacity-40')} />
                   <span className="block flex-1 min-w-0">

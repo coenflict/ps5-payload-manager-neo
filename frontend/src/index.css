@@ -6,8 +6,8 @@
 /* Older PS5 WebKit draws its disclosure marker even with list-style: none. */
 .release-details-summary::-webkit-details-marker { display: none; }
 
-/* Display face: headings, tiles and buttons. Body text stays on the system font,
-   which is the console's own typeface on a PS5 and covers every language. */
+/* One family, embedded: condensed for headings, tiles and buttons, normal width for text.
+   Languages it lacks fall back to the system font. */
 @font-face { font-family: "Sofia Sans Condensed"; font-weight: 700; font-style: normal; font-display: swap;
   src: url("./assets/fonts/sofia-condensed-latin-700.woff2") format("woff2");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215; }
@@ -18,6 +18,25 @@
   src: url("./assets/fonts/sofia-condensed-cyrillic-700.woff2") format("woff2");
   unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
 
+@font-face { font-family: "Sofia Sans"; font-weight: 400; font-style: normal; font-display: swap;
+  src: url("./assets/fonts/sofia-latin-400.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215; }
+@font-face { font-family: "Sofia Sans"; font-weight: 400; font-style: normal; font-display: swap;
+  src: url("./assets/fonts/sofia-latin-ext-400.woff2") format("woff2");
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+1E00-1E9F, U+1EF2-1EFF; }
+@font-face { font-family: "Sofia Sans"; font-weight: 400; font-style: normal; font-display: swap;
+  src: url("./assets/fonts/sofia-cyrillic-400.woff2") format("woff2");
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: "Sofia Sans"; font-weight: 600; font-style: normal; font-display: swap;
+  src: url("./assets/fonts/sofia-latin-600.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215; }
+@font-face { font-family: "Sofia Sans"; font-weight: 600; font-style: normal; font-display: swap;
+  src: url("./assets/fonts/sofia-latin-ext-600.woff2") format("woff2");
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+1E00-1E9F, U+1EF2-1EFF; }
+@font-face { font-family: "Sofia Sans"; font-weight: 600; font-style: normal; font-display: swap;
+  src: url("./assets/fonts/sofia-cyrillic-600.woff2") format("woff2");
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+
 :root {
   color-scheme: dark;
   --color-ps-blue: #0095ff;
@@ -25,7 +44,7 @@
   --shell: #E3E6EC;
   --ink: #141A2E;
 
-  --bay: #161F3A;                       /* raised surface */
+  --bay: rgba(104, 134, 222, 0.15);     /* raised surface: takes on the light of the room */
   --line: #2A3560;                      /* hairlines */
   --fill: rgba(255, 255, 255, 0.07);    /* controls, chips */
   --well: rgba(4, 7, 18, 0.5);          /* inputs, logs */
@@ -77,7 +96,7 @@ body {
   padding: 0;
   background-color: var(--core);
   color: var(--fg);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: "Sofia Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
   padding-bottom: env(safe-area-inset-bottom);
@@ -108,6 +127,18 @@ html.keys a:focus, html.keys summary:focus, html.keys button:focus {
 
 /* A surface that groups content. Not interactive. */
 .panel { background-color: var(--bay); border-radius: 0.875rem; }
+.panel, .tile { box-shadow: inset 0 1px 0 rgba(190, 208, 255, 0.10); }
+
+/* Things you launch or open rise out of the core when you reach them. */
+.tile { transition: background-color 0.1s linear, color 0.1s linear, border-color 0.1s linear, transform 0.16s cubic-bezier(0.2, 0.8, 0.3, 1), -webkit-transform 0.16s cubic-bezier(0.2, 0.8, 0.3, 1); }
+html.hoverable .tile:hover:not(:disabled), html.keys .tile:focus:not(:disabled), .tile.is-on {
+  background-image: linear-gradient(to bottom, #FFFFFF, #DFE3EC);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6), 0 0.75rem 2.5rem rgba(0, 130, 255, 0.45);
+  -webkit-transform: scale(1.03); transform: scale(1.03);
+  position: relative; z-index: 5;
+}
+html.keys .tile:focus { outline-offset: 3px; }
+.lit { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 1.5rem 6rem rgba(0, 140, 255, 0.55); }
 
 .field {
   background-color: var(--well);
@@ -125,19 +156,51 @@ select.field { -webkit-appearance: none; appearance: none; padding-right: 2.5rem
   background-position: right 1.15rem center, right 0.8rem center; background-size: 0.36rem 0.36rem; background-repeat: no-repeat; }
 select.field option { background: #161F3A; color: #F4F6FB; }
 
-/* The light between the shell and the core. It speaks the console's own status
-   light: white is running, a blue pulse is working, orange is waiting, red failed. */
-.seam { position: relative; z-index: 90; flex: none; background-color: var(--tone); }
-.seam, .status-light { --tone: #FFFFFF; --halo: rgba(255, 255, 255, 0.10); --halo-far: rgba(255, 255, 255, 0.03); }
-[data-tone="working"] { --tone: #0095FF; --halo: rgba(0, 149, 255, 0.28); --halo-far: rgba(0, 149, 255, 0.09); }
-[data-tone="held"] { --tone: #FFB020; --halo: rgba(255, 176, 32, 0.17); --halo-far: rgba(255, 176, 32, 0.045); }
-[data-tone="fault"] { --tone: #FF5A5F; --halo: rgba(255, 90, 95, 0.22); --halo-far: rgba(255, 90, 95, 0.06); }
-[data-tone="idle"] { --tone: #66719A; --halo: transparent; --halo-far: transparent; }
-.seam-v { width: 4px; margin-left: 5px; }
-.seam-h { height: 3px; margin-bottom: 4px; }
-.seam::after { content: ""; position: absolute; pointer-events: none; }
-.seam-v::after { top: 0; bottom: 0; left: 4px; width: 5rem; background-image: linear-gradient(to right, var(--halo), var(--halo-far) 35%, transparent); }
-.seam-h::after { left: 0; right: 0; bottom: 3px; height: 2.5rem; background-image: linear-gradient(to top, var(--halo), var(--halo-far) 35%, transparent); }
+/* The light speaks the console's own status light: white is running, a blue pulse is
+   working, orange is waiting, red failed. `--room` is what it does to the space around it. */
+.room, .shell-edge, .seam, .status-light { --tone: #FFFFFF; --room: rgba(84, 130, 255, 0.20); --room-end: rgba(84, 130, 255, 0); }
+[data-tone="working"] { --tone: #0A9BFF; --room: rgba(0, 140, 255, 0.34); --room-end: rgba(0, 140, 255, 0); }
+[data-tone="held"] { --tone: #FFB020; }
+[data-tone="fault"] { --tone: #FF5A5F; --room: rgba(255, 62, 98, 0.19); --room-end: rgba(255, 62, 98, 0); }
+[data-tone="idle"] { --tone: #66719A; }
+
+/* The core: near black, lit from the side the light is on. It never scrolls, so it is painted once. */
+.room {
+  background-color: var(--core);
+  background-image: radial-gradient(ellipse 62% 95% at 0% 42%, var(--room), var(--room-end)),
+    linear-gradient(155deg, #101A38 0%, #0B1126 48%, #070A18 100%);
+}
+
+/* White plates: the shell's moulded plastic. */
+.shell { background-color: #E3E6EC; background-image: linear-gradient(to bottom, #F3F5F9, #D6DAE4); }
+.nav-pill { margin-top: 0.625rem; transition: -webkit-transform 0.22s cubic-bezier(0.2, 0.8, 0.25, 1), transform 0.22s cubic-bezier(0.2, 0.8, 0.25, 1); }
+.modal { box-shadow: 0 1rem 5rem rgba(0, 110, 255, 0.35), 0 0.25rem 1rem rgba(0, 0, 0, 0.5); }
+.shell-edge { position: absolute; pointer-events: none; z-index: 1; }
+.shell-edge svg { position: absolute; top: 0; left: 0; width: 100%; height: 100%; overflow: visible; }
+.shell-edge-spill { position: absolute; top: 0; left: 0; overflow: hidden; }
+.shell-edge-right .shell-edge-spill { width: 8rem; height: 100%; }
+.shell-edge-right .shell-edge-spill svg { width: 2.5rem; }
+.shell-edge-top .shell-edge-spill, .shell-edge-bottom .shell-edge-spill { width: 100%; height: 5rem; }
+.shell-edge-top .shell-edge-spill { top: auto; bottom: 0; }
+.shell-edge-top .shell-edge-spill svg { top: auto; bottom: 0; height: 0.75rem; }
+.shell-edge-top .shell-edge-spill .shell-edge-light { bottom: 7px; }
+.shell-edge-bottom .shell-edge-spill svg { height: 0.75rem; }
+.shell-edge-right { top: 0; bottom: 0; overflow: visible; left: 100%; width: 2.5rem; margin-left: -1px; }
+.shell-edge-top { left: 0; right: 0; bottom: 100%; height: 0.75rem; margin-bottom: -1px; }
+.shell-edge-bottom { left: 0; right: 0; top: 100%; height: 0.75rem; margin-top: -1px; }
+.shell-edge-top svg { -webkit-transform: scaleY(-1); transform: scaleY(-1); }
+.shell-edge-light { fill: none; stroke: var(--tone); }
+.shell-edge path { vector-effect: non-scaling-stroke; }
+.shell-edge-gap { fill: none; stroke: #05070F; stroke-width: 14px; }
+.shell-edge-right .shell-edge-light { left: 8px; }
+.shell-edge-top > .shell-edge-light { top: -7px; }
+.shell-edge-bottom .shell-edge-light { top: 7px; }
+.shell-edge-line { stroke-width: 3.5px; }
+
+.seam { position: relative; background-color: var(--tone); }
+.shell-edge[data-tone="working"] .shell-edge-light { -webkit-animation: edge-pulse 2.4s ease-in-out infinite; animation: edge-pulse 2.4s ease-in-out infinite; }
+@-webkit-keyframes edge-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+@keyframes edge-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
 .seam[data-tone="working"], .status-light[data-tone="working"] {
   -webkit-animation: light-pulse 1.8s ease-in-out infinite; animation: light-pulse 1.8s ease-in-out infinite;
 }
@@ -168,8 +231,8 @@ button:focus .animate-marquee,
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .seam, .status-light, .animate-marquee { -webkit-animation: none !important; animation: none !important; }
-  .plate { transition: none; }
+  .shell-edge-light, .seam, .status-light, .animate-marquee { -webkit-animation: none !important; animation: none !important; }
+  .plate, .tile, .nav-pill { transition: none; }
 }
 
 /* ==========================================================================
