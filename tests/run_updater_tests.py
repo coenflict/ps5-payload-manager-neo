@@ -398,42 +398,42 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-updater-') as temp:
     official = lambda v: elf(b'manager', b'PLDMGR_VER:' + v.encode())
     selfdir = data / 'self'
     selfdir.mkdir()
-    (selfdir / 'pldmgr_v0.9.0.elf').write_bytes(fork('0.9.0'))
+    (selfdir / 'pldmgr_v0.99.0.elf').write_bytes(fork('0.99.0'))
     (selfdir / 'pldmgr_v1.0.0.elf').write_bytes(official('1.0.0'))
     (selfdir / 'pldmgr_v2.0.0.elf').write_bytes(elf(b'manager', b'PLDMGR_VER:2.0.0', b'PLDMGR_CHANNEL:someone/else'))
     (payloads / 'pldmgr').mkdir()
     (payloads / 'pldmgr' / 'pldmgr_v5.0.0.elf').write_bytes(official('5.0.0'))
-    check(run('fd-matches', selfdir / 'pldmgr_v0.9.0.elf').stdout.strip() == '1')
+    check(run('fd-matches', selfdir / 'pldmgr_v0.99.0.elf').stdout.strip() == '1')
     check(run('fd-matches', selfdir / 'pldmgr_v1.0.0.elf').stdout.strip() == '0')
-    check(run('handoff').stdout.split()[:2] == ['1', '0.9.0'], 'fork never hands off to upstream or another fork')
-    run('attempt', '0.9.0')
+    check(run('handoff').stdout.split()[:2] == ['1', '0.99.0'], 'fork never hands off to upstream or another fork')
+    run('attempt', '0.99.0')
     check(run('handoff').stdout.split()[0] == '0', 'a build that never came up is skipped')
-    check('failed=0.9.0' in (selfdir / 'state.txt').read_text())
-    (selfdir / 'state.txt').write_text(f'attempt={running}\nhealthy=\nfailed=0.9.0\n')
+    check('failed=0.99.0' in (selfdir / 'state.txt').read_text())
+    (selfdir / 'state.txt').write_text(f'attempt={running}\nhealthy=\nfailed=0.99.0\n')
     run('healthy')
     check(f'healthy={running}' in (selfdir / 'state.txt').read_text() and 'attempt=\n' in (selfdir / 'state.txt').read_text())
     channel_api = f'/gh/repos/{CHANNEL}/releases?per_page=20'
-    good = fork('0.8.0')
-    server.route('/dl/manager-0.8.0', good)
-    server.route(channel_api, [{'tag_name': 'v0.8.0', 'draft': False, 'prerelease': False,
-                                'assets': [{'name': 'pldmgr_v0.8.0.elf', 'browser_download_url': BASE + '/dl/manager-0.8.0',
+    good = fork('0.98.0')
+    server.route('/dl/manager-0.98.0', good)
+    server.route(channel_api, [{'tag_name': 'v0.98.0', 'draft': False, 'prerelease': False,
+                                'assets': [{'name': 'pldmgr_v0.98.0.elf', 'browser_download_url': BASE + '/dl/manager-0.98.0',
                                             'digest': 'sha256:' + sha(good)}]}])
     out = run('channel-check').stdout.strip().split('|')
-    check(out[0] == 'ready' and out[1] == 'v0.8.0' and out[2] == '0.8.0' and out[4] == '0', out)
-    check((selfdir / 'pldmgr_v0.8.0.elf').read_bytes() == good)
+    check(out[0] == 'ready' and out[1] == 'v0.98.0' and out[2] == '0.98.0' and out[4] == '0', out)
+    check((selfdir / 'pldmgr_v0.98.0.elf').read_bytes() == good)
     check(not (selfdir / 'pldmgr_v1.0.0.elf').exists() and (payloads / 'pldmgr' / 'pldmgr_v5.0.0.elf').exists())
-    check(run('handoff').stdout.split()[:2] == ['1', '0.8.0'])
-    impostor = official('0.8.1')
-    server.route('/dl/manager-0.8.1', impostor)
-    server.route(channel_api, [{'tag_name': 'v0.8.1', 'draft': False, 'prerelease': False,
-                                'assets': [{'name': 'pldmgr_v0.8.1.elf', 'browser_download_url': BASE + '/dl/manager-0.8.1',
+    check(run('handoff').stdout.split()[:2] == ['1', '0.98.0'])
+    impostor = official('0.98.1')
+    server.route('/dl/manager-0.98.1', impostor)
+    server.route(channel_api, [{'tag_name': 'v0.98.1', 'draft': False, 'prerelease': False,
+                                'assets': [{'name': 'pldmgr_v0.98.1.elf', 'browser_download_url': BASE + '/dl/manager-0.98.1',
                                             'digest': 'sha256:' + sha(impostor)}]}])
     out = run('channel-check').stdout.strip().split('|')
-    check(out[0] == 'error' and 'different update channel' in out[3] and not (selfdir / 'pldmgr_v0.8.1.elf').exists(), out)
-    mislabeled = fork('0.8.3')
-    server.route('/dl/manager-0.8.2', mislabeled)
-    server.route(channel_api, [{'tag_name': 'v0.8.2', 'draft': False, 'prerelease': False,
-                                'assets': [{'name': 'pldmgr_v0.8.2.elf', 'browser_download_url': BASE + '/dl/manager-0.8.2',
+    check(out[0] == 'error' and 'different update channel' in out[3] and not (selfdir / 'pldmgr_v0.98.1.elf').exists(), out)
+    mislabeled = fork('0.98.3')
+    server.route('/dl/manager-0.98.2', mislabeled)
+    server.route(channel_api, [{'tag_name': 'v0.98.2', 'draft': False, 'prerelease': False,
+                                'assets': [{'name': 'pldmgr_v0.98.2.elf', 'browser_download_url': BASE + '/dl/manager-0.98.2',
                                             'digest': 'sha256:' + sha(mislabeled)}]}])
     out = run('channel-check').stdout.strip().split('|')
     check(out[0] == 'error' and 'Embedded version' in out[3], out)

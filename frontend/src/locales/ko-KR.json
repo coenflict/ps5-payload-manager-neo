@@ -181,6 +181,8 @@
   "settings.sources_title": "페이로드 소스",
   "settings.multi_sources_title": "다중 페이로드 소스",
   "settings.multi_sources_desc": "서드파티 페이로드 저장소를 활성화합니다. 여러 소스의 페이로드는 관리 탭에서 카탈로그별로 그룹화됩니다.",
+  "settings.payload_api_title": "페이로드 API",
+  "settings.payload_api_desc": "다른 페이로드가 스스로 업데이트를 확인하고 설치하며, 설치된 페이로드를 실행할 수 있게 합니다. 로컬 네트워크의 누구나 사용할 수 있습니다.",
   "settings.manage_sources_title": "소스 관리",
   "settings.manage_sources_desc": "페이로드 저장소를 추가, 제거, 순서 변경합니다.",
   "settings.diagnostics_title": "진단",
@@ -215,6 +217,9 @@
   "category.Loaders": "로더",
   "category.System & Jailbreak": "시스템 & 탈옥",
   "category.Networking & Servers": "네트워킹 & 서버",
+  "category.Games": "게임",
+  "category.Files & Saves": "파일 & 세이브",
+  "category.Monitoring & Debugging": "모니터링 & 디버깅",
   "storage_hub.conflict_title": "페이로드 충돌",
   "storage_hub.conflict_message": "“{{name}}”이(가) {{otherSource}}({{version}})에서 이미 설치되어 있습니다. {{thisSource}}에서도 설치하시겠습니까?",
   "storage_hub.conflict_replace": "교체",
@@ -316,5 +321,7 @@
   "payload_detail.loading_release": "릴리스 세부 정보 로딩 중...",
   "payload_detail.no_release_notes": "이 버전의 릴리스 노트가 없습니다.",
   "settings.autoload_return_title": "자동 로딩 후 돌아가기",
-  "settings.autoload_return_desc": "모든 페이로드가 성공적으로 로드되면 3초 후 대시보드로 자동으로 돌아갑니다."
+  "settings.autoload_return_desc": "모든 페이로드가 성공적으로 로드되면 3초 후 대시보드로 자동으로 돌아갑니다.",
+  "settings.autoload_home_title": "자동 로딩 후 홈으로",
+  "settings.autoload_home_desc": "모든 페이로드가 성공적으로 로드되면 3초 후 PS5 홈 화면으로 이동하고 브라우저를 닫습니다. Payload Manager가 직접 브라우저를 연 경우에만 적용됩니다."
 }

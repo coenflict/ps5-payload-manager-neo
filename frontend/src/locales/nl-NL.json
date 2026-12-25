@@ -181,6 +181,8 @@
   "settings.sources_title": "Payloadbronnen",
   "settings.multi_sources_title": "Meerdere payloadbronnen",
   "settings.multi_sources_desc": "Schakel payloadrepositories van derden in. Payloads uit meerdere bronnen worden per catalogus gegroepeerd in het beheertabblad.",
+  "settings.payload_api_title": "Payload-API",
+  "settings.payload_api_desc": "Laat andere payloads zelf naar updates zoeken en die installeren, en geïnstalleerde payloads starten. Iedereen op je lokale netwerk kan hem gebruiken.",
   "settings.manage_sources_title": "Bronnen beheren",
   "settings.manage_sources_desc": "Voeg payloadrepositories toe, verwijder ze of wijzig hun volgorde.",
   "settings.diagnostics_title": "Diagnostiek",
@@ -219,6 +221,9 @@
   "category.Loaders": "Loaders",
   "category.System & Jailbreak": "Systeem en jailbreak",
   "category.Networking & Servers": "Netwerk en servers",
+  "category.Games": "Spellen",
+  "category.Files & Saves": "Bestanden en saves",
+  "category.Monitoring & Debugging": "Monitoring en debugging",
   "storage_hub.conflict_title": "Payloadconflict",
   "storage_hub.conflict_message": "\"{{name}}\" is al geïnstalleerd vanuit {{otherSource}} ({{version}}). Ook installeren vanuit {{thisSource}}?",
   "storage_hub.conflict_replace": "Vervangen",
@@ -318,5 +323,7 @@
   "payload_detail.loading_release": "Releasedetails laden...",
   "payload_detail.no_release_notes": "Geen releaseopmerkingen beschikbaar voor deze versie.",
   "settings.autoload_return_title": "Terugkeren na autoload",
-  "settings.autoload_return_desc": "Keer automatisch terug naar het dashboard 3 seconden nadat alle payloads met succes zijn geladen."
+  "settings.autoload_return_desc": "Keer automatisch terug naar het dashboard 3 seconden nadat alle payloads met succes zijn geladen.",
+  "settings.autoload_home_title": "Naar startscherm na autoload",
+  "settings.autoload_home_desc": "Ga 3 seconden nadat alle payloads met succes zijn geladen naar het PS5-startscherm en sluit de browser. Geldt alleen als Payload Manager de browser zelf heeft geopend."
 }

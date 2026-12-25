@@ -181,6 +181,8 @@
   "settings.sources_title": "Surse de payload-uri",
   "settings.multi_sources_title": "Surse multiple de payload-uri",
   "settings.multi_sources_desc": "Activează depozitele terțe de payload-uri. Payload-urile din mai multe surse sunt grupate după catalog în fila Obține.",
+  "settings.payload_api_title": "API pentru payloaduri",
+  "settings.payload_api_desc": "Permite altor payloaduri să își caute și să își instaleze singure actualizările și să pornească payloadurile instalate. Oricine din rețeaua ta locală o poate folosi.",
   "settings.manage_sources_title": "Gestionare surse",
   "settings.manage_sources_desc": "Adăugați, eliminați sau reordonați depozitele de payload-uri.",
   "settings.diagnostics_title": "Diagnosticare",
@@ -221,6 +223,9 @@
   "category.Loaders": "Lansatoare",
   "category.System & Jailbreak": "Sistem și Jailbreak",
   "category.Networking & Servers": "Rețea și servere",
+  "category.Games": "Jocuri",
+  "category.Files & Saves": "Fișiere și salvări",
+  "category.Monitoring & Debugging": "Monitorizare și depanare",
   "storage_hub.conflict_title": "Conflict de payload-uri",
   "storage_hub.conflict_message": "„{{name}}” este deja instalat din {{otherSource}} ({{version}}). Instalați și din {{thisSource}}?",
   "storage_hub.conflict_replace": "Înlocuiește",
@@ -320,5 +325,7 @@
   "settings.updates_section": "Updates",
   "settings.updates_title": "Automatic Updates",
   "settings.updates_desc": "Keep payloads and Payload Manager current from their maintainers' releases, with verification and rollback.",
-  "autoload_overlay.updating": "Checking for payload updates..."
+  "autoload_overlay.updating": "Checking for payload updates...",
+  "settings.autoload_home_title": "Ecranul principal după încărcarea automată",
+  "settings.autoload_home_desc": "Mergi la ecranul principal al PS5 la 3 secunde după încărcarea cu succes a tuturor payload-urilor, închizând browserul. Se aplică doar dacă Payload Manager a deschis browserul."
 }

@@ -35,6 +35,41 @@ First release of Payload Manager Neo, based on PS5 Payload Manager v0.6.1 by PLK
 
 The history below belongs to the original [PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-manager), which Neo is based on. Issue and pull request links refer to that project.
 
+## v0.6.6
+
+### 🛠️ Bug Fixes
+* **"Service Restored" Notifications**: Removed the web server health check added in v0.6.4. On some setups it kept restarting the server and showing "Service Restored" every few seconds ([#190](https://github.com/itsPLK/ps5-payload-manager/issues/190)).
+* **Stuck "Could not resolve hostname"**: Fixed DNS lookups staying broken after one failure when the secondary DNS is set to `127.0.0.2` (common in NanoDNS setups) ([#183](https://github.com/itsPLK/ps5-payload-manager/issues/183), [#186](https://github.com/itsPLK/ps5-payload-manager/pull/186)).
+
+**Full Changelog**: [v0.6.5...v0.6.6](https://github.com/itsPLK/ps5-payload-manager/compare/v0.6.5...v0.6.6)
+
+## v0.6.5
+
+### 🚀 Features & UX Improvements
+* **Payload API**: Other payloads can now check for and install their own updates, and start installed payloads, through a small HTTP API (`/api/v1/`) instead of touching Payload Manager's files. Updates come from the same catalog the payload was installed from. It can be turned off with the new **Payload API** setting. See [PAYLOAD_API.md](PAYLOAD_API.md) for details ([#170](https://github.com/itsPLK/ps5-payload-manager/issues/170)).
+* **New Payload Categories**: Added translations for the **Games**, **Files & Saves** and **Monitoring & Debugging** categories used by the official repository.
+
+**Full Changelog**: [v0.6.4...v0.6.5](https://github.com/itsPLK/ps5-payload-manager/compare/v0.6.4...v0.6.5)
+
+## v0.6.4
+
+### 🚀 Features & UX Improvements
+* **Go Home After Autoload**: Added an optional **Go Home After Autoload** setting, disabled by default. About 3 seconds after all payloads load successfully, Payload Manager goes to the PS5 home screen and the browser closes. It only applies when Payload Manager opened the browser itself, and the browser stays open if any payload fails or is skipped ([#145](https://github.com/itsPLK/ps5-payload-manager/issues/145)).
+* **New Language**:
+  * **Hungarian** (thanks to isty1974)
+
+### 🛠️ Bug Fixes
+* **Unreadable Payload Folders**: A single unreadable payload folder (for example on a damaged storage block) no longer empties the payload list, breaks autoload, or makes installs fail with "Failed to scan installed slots". Such folders are now skipped and named in the logs ([#151](https://github.com/itsPLK/ps5-payload-manager/issues/151), [#168](https://github.com/itsPLK/ps5-payload-manager/issues/168)).
+* **Payloads After elfldr in Autoload**: Payloads launched right after elfldr in the autoload sequence no longer fail with "0 bytes sent". Launching elfldr replaces the running loader, and Payload Manager now retries the connection for up to 5 seconds while the new one starts ([#154](https://github.com/itsPLK/ps5-payload-manager/issues/154)).
+* **Web Server Health Check**: Payload Manager now checks every few seconds that its web server still responds and restarts it if it doesn't, including when it failed to start earlier. This should fix rare cases where it stayed unreachable, for example after waking from Rest Mode until the network was toggled ([#166](https://github.com/itsPLK/ps5-payload-manager/issues/166)).
+* **Wake-up Notification**: Fixed an extra server restart and an "IP: 0.0.0.0" notification while the network reconnects after Rest Mode.
+* **Updates Pinned in Get Payloads**: Payloads with an available update are pinned to the top of **Get Payloads** again in every sort mode. This was lost in v0.6.0 ([#165](https://github.com/itsPLK/ps5-payload-manager/issues/165), [#162](https://github.com/itsPLK/ps5-payload-manager/pull/162), thanks to [Dang3rZone](https://github.com/Dang3rZone)).
+
+### 📖 Documentation
+* Added an **Autoload** section to the README explaining delays and where to place elfldr in the sequence.
+
+**Full Changelog**: [v0.6.3...v0.6.4](https://github.com/itsPLK/ps5-payload-manager/compare/v0.6.3...v0.6.4)
+
 ## v0.6.3
 
 ### 🛠️ Bug Fixes

@@ -181,6 +181,8 @@
   "settings.sources_title": "Payload Kaynakları",
   "settings.multi_sources_title": "Çoklu Payload Kaynakları",
   "settings.multi_sources_desc": "Üçüncü taraf yük depolarını etkinleştirin. Birden fazla kaynaktan gelen yükler, Yönet sekmesinde kataloğa göre gruplandırılır.",
+  "settings.payload_api_title": "Payload API",
+  "settings.payload_api_desc": "Diğer payload'ların kendi güncellemelerini denetleyip yüklemesine ve yüklü payload'ları başlatmasına olanak tanır. Yerel ağınızdaki herkes kullanabilir.",
   "settings.manage_sources_title": "Kaynakları Yönet",
   "settings.manage_sources_desc": "Veri paketi depolarınızı ekleyin, kaldırın veya yeniden sıralayın.",
   "settings.diagnostics_title": "Teşhis",
@@ -215,6 +217,9 @@
   "category.Loaders": "Yükleyiciler",
   "category.System & Jailbreak": "Sistem & Jailbreak",
   "category.Networking & Servers": "Ağ & Sunucular",
+  "category.Games": "Oyunlar",
+  "category.Files & Saves": "Dosyalar & Kayıtlar",
+  "category.Monitoring & Debugging": "İzleme & Hata Ayıklama",
   "storage_hub.conflict_title": "Payload çakışması",
   "storage_hub.conflict_message": "“{{name}}” zaten {{otherSource}} ({{version}}) kaynağından yüklü. {{thisSource}} kaynağından da yüklensin mi?",
   "storage_hub.conflict_replace": "Değiştir",
@@ -318,5 +323,7 @@
   "payload_detail.loading_release": "Sürüm ayrıntıları yükleniyor...",
   "payload_detail.no_release_notes": "Bu sürüm için sürüm notu bulunmuyor.",
   "settings.autoload_return_title": "Otomatik Yükleme Sonrası Dönüş",
-  "settings.autoload_return_desc": "Tüm payloadlar başarıyla yüklendikten 3 saniye sonra otomatik olarak panele dön."
+  "settings.autoload_return_desc": "Tüm payloadlar başarıyla yüklendikten 3 saniye sonra otomatik olarak panele dön.",
+  "settings.autoload_home_title": "Otomatik Yükleme Sonrası Ana Ekran",
+  "settings.autoload_home_desc": "Tüm payloadlar başarıyla yüklendikten 3 saniye sonra PS5 ana ekranına git ve tarayıcıyı kapat. Yalnızca tarayıcıyı Payload Manager açtıysa geçerlidir."
 }

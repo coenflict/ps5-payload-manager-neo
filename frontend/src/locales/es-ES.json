@@ -181,6 +181,8 @@
   "settings.sources_title": "Fuentes de Payloads",
   "settings.multi_sources_title": "Múltiples Fuentes de Payloads",
   "settings.multi_sources_desc": "Habilite los repositorios de Payloads de terceros. Los Payloads de múltiples fuentes se agrupan por catálogo en la pestaña Administrar.",
+  "settings.payload_api_title": "API de payloads",
+  "settings.payload_api_desc": "Permite que otros payloads busquen e instalen sus propias actualizaciones y que inicien payloads instalados. Cualquier persona en tu red local puede usarla.",
   "settings.manage_sources_title": "Administrar Fuentes",
   "settings.manage_sources_desc": "Agregue, elimine o reordene sus repositorios de Payloads.",
   "settings.diagnostics_title": "Diagnósticos",
@@ -215,6 +217,9 @@
   "category.Loaders": "Cargas",
   "category.System & Jailbreak": "Sistema y Jailbreak",
   "category.Networking & Servers": "Redes y Servidores",
+  "category.Games": "Juegos",
+  "category.Files & Saves": "Archivos y Partidas guardadas",
+  "category.Monitoring & Debugging": "Monitorización y Depuración",
   "storage_hub.conflict_title": "Conflicto de payloads",
   "storage_hub.conflict_message": "«{{name}}» ya está instalado desde {{otherSource}} ({{version}}). ¿Instalar también desde {{thisSource}}?",
   "storage_hub.conflict_replace": "Reemplazar",
@@ -320,5 +325,7 @@
   "payload_detail.loading_release": "Cargando detalles de la versión...",
   "payload_detail.no_release_notes": "No hay notas disponibles para esta versión.",
   "settings.autoload_return_title": "Volver tras la carga automática",
-  "settings.autoload_return_desc": "Volver automáticamente al panel 3 segundos después de cargar todos los payloads correctamente."
+  "settings.autoload_return_desc": "Volver automáticamente al panel 3 segundos después de cargar todos los payloads correctamente.",
+  "settings.autoload_home_title": "Ir al inicio tras la carga automática",
+  "settings.autoload_home_desc": "Ir a la pantalla de inicio de la PS5 3 segundos después de cargar todos los payloads correctamente, cerrando el navegador. Solo se aplica si Payload Manager abrió el navegador."
 }

@@ -181,6 +181,8 @@
   "settings.sources_title": "Джерела навантажень",
   "settings.multi_sources_title": "Декілька джерел навантажень",
   "settings.multi_sources_desc": "Увімкнути сторонні репозиторії навантажень. Навантаження з кількох джерел групуються за каталогами на вкладці «Керування».",
+  "settings.payload_api_title": "API для пейлоадів",
+  "settings.payload_api_desc": "Дозволяє іншим пейлоадам самостійно перевіряти й встановлювати свої оновлення, а також запускати встановлені пейлоади. Ним може користуватися будь-хто у вашій локальній мережі.",
   "settings.manage_sources_title": "Керування джерелами",
   "settings.manage_sources_desc": "Додавайте, вилучайте або змінюйте порядок ваших репозиторіїв навантажень.",
   "settings.diagnostics_title": "Діагностика",
@@ -215,6 +217,9 @@
   "category.Loaders": "Завантажувачі",
   "category.System & Jailbreak": "Система та злом",
   "category.Networking & Servers": "Мережа та сервери",
+  "category.Games": "Ігри",
+  "category.Files & Saves": "Файли та збереження",
+  "category.Monitoring & Debugging": "Моніторинг та налагодження",
   "storage_hub.conflict_title": "Конфлікт пейлоадів",
   "storage_hub.conflict_message": "«{{name}}» уже встановлено з {{otherSource}} ({{version}}). Установити також із {{thisSource}}?",
   "storage_hub.conflict_replace": "Замінити",
@@ -322,5 +327,7 @@
   "payload_detail.loading_release": "Завантаження відомостей про випуск...",
   "payload_detail.no_release_notes": "Примітки до цієї версії недоступні.",
   "settings.autoload_return_title": "Повернення після автозавантаження",
-  "settings.autoload_return_desc": "Автоматично повертатися на головну через 3 секунди після успішного завантаження всіх пейлоадів."
+  "settings.autoload_return_desc": "Автоматично повертатися на головну через 3 секунди після успішного завантаження всіх пейлоадів.",
+  "settings.autoload_home_title": "Додому після автозавантаження",
+  "settings.autoload_home_desc": "Переходити на головний екран PS5 через 3 секунди після успішного завантаження всіх пейлоадів, закриваючи браузер. Працює, лише якщо браузер відкрив сам Payload Manager."
 }

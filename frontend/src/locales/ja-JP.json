@@ -181,6 +181,8 @@
   "settings.sources_title": "ペイロードのソース",
   "settings.multi_sources_title": "多重ペイロードソース",
   "settings.multi_sources_desc": "サードパーティのペイロードリポジトリを有効にします。複数のソースからのペイロードは、管理タブのカタログごとにグループ化されます。",
+  "settings.payload_api_title": "Payload API",
+  "settings.payload_api_desc": "他のペイロードが自身の更新を確認してインストールしたり、インストール済みのペイロードを起動したりできるようにします。ローカルネットワーク上の誰でも利用できます。",
   "settings.manage_sources_title": "ソース管理",
   "settings.manage_sources_desc": "ペイロードリポジトリの追加、削除、順序変更を行います。",
   "settings.diagnostics_title": "診断",
@@ -215,6 +217,9 @@
   "category.Loaders": "ローダー",
   "category.System & Jailbreak": "システム＆脱獄",
   "category.Networking & Servers": "ネットワーキング＆サーバー",
+  "category.Games": "ゲーム",
+  "category.Files & Saves": "ファイル＆セーブデータ",
+  "category.Monitoring & Debugging": "モニタリング＆デバッグ",
   "storage_hub.conflict_title": "ペイロードの競合",
   "storage_hub.conflict_message": "「{{name}}」は {{otherSource}}（{{version}}）からインストール済みです。{{thisSource}} からもインストールしますか？",
   "storage_hub.conflict_replace": "置き換える",
@@ -316,5 +321,7 @@
   "payload_detail.loading_release": "リリース詳細を読み込み中...",
   "payload_detail.no_release_notes": "このバージョンのリリースノートはありません。",
   "settings.autoload_return_title": "自動読み込み後に戻る",
-  "settings.autoload_return_desc": "すべてのペイロードの読み込みに成功したら、3秒後にダッシュボードに自動的に戻ります。"
+  "settings.autoload_return_desc": "すべてのペイロードの読み込みに成功したら、3秒後にダッシュボードに自動的に戻ります。",
+  "settings.autoload_home_title": "自動読み込み後にホームへ",
+  "settings.autoload_home_desc": "すべてのペイロードの読み込みに成功したら、3秒後にPS5のホーム画面に移動し、ブラウザを閉じます。Payload Managerがブラウザを開いた場合のみ有効です。"
 }

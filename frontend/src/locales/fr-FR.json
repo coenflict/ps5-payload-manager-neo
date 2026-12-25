@@ -181,6 +181,8 @@
   "settings.sources_title": "Sources de payloads",
   "settings.multi_sources_title": "Sources de payloads multiples",
   "settings.multi_sources_desc": "Activer les dépôts de payloads tiers. Les payloads provenant de sources multiples sont regroupés par catalogue dans l'onglet Gérer.",
+  "settings.payload_api_title": "API des payloads",
+  "settings.payload_api_desc": "Permet aux autres payloads de rechercher et d'installer leurs propres mises à jour, et de lancer les payloads installés. Toute personne sur votre réseau local peut l'utiliser.",
   "settings.manage_sources_title": "Gérer les sources",
   "settings.manage_sources_desc": "Ajouter, supprimer ou réorganisez vos dépôts de payloads.",
   "settings.diagnostics_title": "Diagnostics",
@@ -215,6 +217,9 @@
   "category.Loaders": "Loaders",
   "category.System & Jailbreak": "Système & Jailbreak",
   "category.Networking & Servers": "Réseau & Serveurs",
+  "category.Games": "Jeux",
+  "category.Files & Saves": "Fichiers & Sauvegardes",
+  "category.Monitoring & Debugging": "Surveillance & Débogage",
   "storage_hub.conflict_title": "Conflit de payloads",
   "storage_hub.conflict_message": "« {{name}} » est déjà installé depuis {{otherSource}} ({{version}}). L’installer aussi depuis {{thisSource}} ?",
   "storage_hub.conflict_replace": "Remplacer",
@@ -320,5 +325,7 @@
   "payload_detail.loading_release": "Chargement des détails de la version...",
   "payload_detail.no_release_notes": "Aucune note de version disponible pour cette version.",
   "settings.autoload_return_title": "Retour après le chargement automatique",
-  "settings.autoload_return_desc": "Revenir automatiquement au tableau de bord 3 secondes après le chargement réussi de tous les payloads."
+  "settings.autoload_return_desc": "Revenir automatiquement au tableau de bord 3 secondes après le chargement réussi de tous les payloads.",
+  "settings.autoload_home_title": "Accueil après le chargement automatique",
+  "settings.autoload_home_desc": "Aller à l'écran d'accueil de la PS5 3 secondes après le chargement réussi de tous les payloads, en fermant le navigateur. S'applique uniquement si Payload Manager a ouvert le navigateur lui-même."
 }

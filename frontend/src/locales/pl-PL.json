@@ -181,6 +181,8 @@
   "settings.sources_title": "Źródła Payloadów",
   "settings.multi_sources_title": "Obsługa wielu źródeł",
   "settings.multi_sources_desc": "Umożliwia dodawanie zewnętrznych repozytoriów z payloadami.",
+  "settings.payload_api_title": "API dla payloadów",
+  "settings.payload_api_desc": "Pozwala innym payloadom samodzielnie sprawdzać i instalować swoje aktualizacje oraz uruchamiać zainstalowane payloady. Może z niego korzystać każdy w Twojej sieci lokalnej.",
   "settings.manage_sources_title": "Zarządzaj źródłami",
   "settings.manage_sources_desc": "Dodawaj, usuwaj lub zmieniaj kolejność repozytoriów.",
   "settings.diagnostics_title": "Diagnostyka",
@@ -215,6 +217,9 @@
   "category.Loaders": "Loadery",
   "category.System & Jailbreak": "System i Jailbreak",
   "category.Networking & Servers": "Sieć i serwery",
+  "category.Games": "Gry",
+  "category.Files & Saves": "Pliki i zapisy",
+  "category.Monitoring & Debugging": "Monitorowanie i debugowanie",
   "storage_hub.conflict_title": "Konflikt payloadów",
   "storage_hub.conflict_message": "„{{name}}” jest już zainstalowany z {{otherSource}} ({{version}}). Zainstalować też z {{thisSource}}?",
   "storage_hub.conflict_replace": "Zastąp",
@@ -322,5 +327,7 @@
   "payload_detail.loading_release": "Wczytywanie szczegółów wydania...",
   "payload_detail.no_release_notes": "Brak informacji o zmianach dla tej wersji.",
   "settings.autoload_return_title": "Powrót po autoloadzie",
-  "settings.autoload_return_desc": "Automatycznie wróć do pulpitu 3 sekundy po pomyślnym załadowaniu wszystkich payloadów."
+  "settings.autoload_return_desc": "Automatycznie wróć do pulpitu 3 sekundy po pomyślnym załadowaniu wszystkich payloadów.",
+  "settings.autoload_home_title": "Ekran główny po autoloadzie",
+  "settings.autoload_home_desc": "Przejdź do ekranu głównego PS5 3 sekundy po pomyślnym załadowaniu wszystkich payloadów, zamykając przeglądarkę. Działa tylko, gdy przeglądarkę otworzył Payload Manager."
 }

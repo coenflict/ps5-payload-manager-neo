@@ -25,7 +25,9 @@ SRCS := src/main.c src/http_server.c src/config.c src/log_server.c \
         src/payload_mgr.c src/process_mgr.c \
         src/ps5_launcher.c src/notification.c src/utils.c src/autoload.c \
         src/app_installer.c src/history_mgr.c src/slot.c \
-        src/upstream.c src/updater.c src/boot_guard.c src/channel.c
+        src/upstream.c src/updater.c src/boot_guard.c src/channel.c \
+        src/shell_ui.c src/payload_api.c src/payload_api_errors.c src/update_rules.c \
+        src/dns_fallback.c src/dns_fallback_ps5.c src/firmware.c src/firmware_ps5.c src/unzip.c
 OBJS := $(SRCS:.c=.o)
 ELF  := pldmgr.elf
 
@@ -49,7 +51,7 @@ CFLAGS := -Os -Wall -ffunction-sections -fdata-sections $(INCLUDES)
 ifneq ($(strip $(PLDMGR_UPDATE_REPO)),)
 CFLAGS += -DPLDMGR_UPDATE_REPO='"$(PLDMGR_UPDATE_REPO)"'
 endif
-LDFLAGS := -Wl,--gc-sections
+LDFLAGS := -Wl,--gc-sections -Wl,--wrap=getaddrinfo
 
 all: $(ELF)
 
@@ -66,12 +68,17 @@ test-host:
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_repository_icons_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_self_update_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_updater_tests.py
+	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_firmware_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_storage_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_autoload_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_launcher_tests.py
+	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_local_ip_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_process_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_log_stream_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_config_tests.py
+	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_update_rules_tests.py
+	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_dns_fallback_tests.py
+	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_payload_api_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_http_tests.py --autoload-only
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_http_tests.py --logs-only
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_http_tests.py --config-only

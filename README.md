@@ -86,6 +86,15 @@ After that, Neo keeps itself and your payloads current.
 
 You can also send the ELF to an ELF loader on port 9021 like any other payload.
 
+## Autoload
+
+The **Autoload** tab runs a sequence of payloads every time Payload Manager starts.
+
+- **Autoload Delay** (in Settings) is the wait *before* the sequence starts.
+- **Add Delay** inserts a pause *between* two entries, for payloads that need time to start before the next one is sent.
+
+**If `elfldr` is in your autoload list**, put it at the end of the list or add a delay of a few seconds right after it. Launching `elfldr` replaces the loader that is already running, and the new one needs a moment to start. Payloads sent during that moment can fail. You only need `elfldr` in the list if you want to send payloads remotely from other devices.
+
 ## Documentation
 
 - [AUTO_UPDATES.md](AUTO_UPDATES.md) — Neo's automatic updates, setup and limitations

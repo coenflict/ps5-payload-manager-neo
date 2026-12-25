@@ -181,6 +181,8 @@
   "settings.sources_title": "Sorgente payload",
   "settings.multi_sources_title": "Multi sorgente payload",
   "settings.multi_sources_desc": "Abilita i repository di payload di terze parti. I payload provenienti da più fonti vengono raggruppati per catalogo nella scheda Gestisci.",
+  "settings.payload_api_title": "API dei payload",
+  "settings.payload_api_desc": "Consente ad altri payload di cercare e installare i propri aggiornamenti e di avviare i payload installati. Chiunque sulla tua rete locale può usarla.",
   "settings.manage_sources_title": "Gestisci sorgenti",
   "settings.manage_sources_desc": "Aggiungi, rimuovi o riordina i tuoi repository di payload.",
   "settings.diagnostics_title": "Diagnostica",
@@ -215,6 +217,9 @@
   "category.Loaders": "Caricatori",
   "category.System & Jailbreak": "Sistema e Jailbreak",
   "category.Networking & Servers": "Network & Server",
+  "category.Games": "Giochi",
+  "category.Files & Saves": "File e salvataggi",
+  "category.Monitoring & Debugging": "Monitoraggio e debug",
   "storage_hub.conflict_title": "Conflitto di payload",
   "storage_hub.conflict_message": "«{{name}}» è già installato da {{otherSource}} ({{version}}). Installarlo anche da {{thisSource}}?",
   "storage_hub.conflict_replace": "Sostituisci",
@@ -320,5 +325,7 @@
   "payload_detail.loading_release": "Caricamento dei dettagli della versione...",
   "payload_detail.no_release_notes": "Nessuna nota di rilascio disponibile per questa versione.",
   "settings.autoload_return_title": "Ritorno dopo il caricamento automatico",
-  "settings.autoload_return_desc": "Torna automaticamente alla dashboard 3 secondi dopo il caricamento riuscito di tutti i payload."
+  "settings.autoload_return_desc": "Torna automaticamente alla dashboard 3 secondi dopo il caricamento riuscito di tutti i payload.",
+  "settings.autoload_home_title": "Home dopo il caricamento automatico",
+  "settings.autoload_home_desc": "Vai alla schermata Home della PS5 3 secondi dopo il caricamento riuscito di tutti i payload, chiudendo il browser. Si applica solo se il browser è stato aperto da Payload Manager."
 }
