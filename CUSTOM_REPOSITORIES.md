@@ -69,7 +69,8 @@ To create a repository, you must host a JSON file that conforms to the following
 | **`source`** (item-level) | String | No | Link to the upstream source repository or releases page. In Payload Manager Neo, a GitHub or Gitea/Forgejo repository here lets the payload update directly from its maintainer's releases (see [AUTO_UPDATES.md](AUTO_UPDATES.md)). |
 | **`source_direct`** (item-level) | String | No | *(Used by Neo.)* Direct link to the upstream release asset this entry was built from. Its file name, with the version replaced by `*`, becomes the pattern used to find the same asset in newer upstream releases. |
 | **`asset_pattern`** (item-level) | String | No | *(Neo only.)* Text that the upstream asset name must contain, to choose between several matching assets. |
-| **`extract_file`** (item-level) | String | No | *(Neo only.)* Marks the upstream asset as an archive (the file inside it this entry ships). Such payloads update from the catalog only. |
+| **`extract_file`** (item-level) | String | No | *(Neo only.)* The payload inside the upstream release's `.zip` file. Without it, an archive is accepted only if it holds exactly one `.elf` or `.bin` file. |
+| **`fw_min`**, **`fw_max`** (item-level) | Integer | No | *(Neo only.)* Lowest and highest PS5 firmware this version supports, as major × 100 + minor: `1423` is 14.23. Leave one out if there is no limit on that side. Neo never installs a release automatically on a firmware outside the range. If both are missing, Neo looks for a range such as "FW 1.00-13.60" in `description`. |
 
 ---
 

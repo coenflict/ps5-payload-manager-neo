@@ -4,6 +4,32 @@
 
 Releases of this fork: [coenflict/ps5-payload-manager-neo](https://github.com/coenflict/ps5-payload-manager-neo/releases).
 
+## Neo v0.8.0
+
+Based on PS5 Payload Manager v0.6.6 by PLK.
+
+> **Firmware 14.xx: install this version by hand once.** Neo v0.7.1 and older were built before the PS5 SDK knew firmware 14.xx, so they can't start there and can't update themselves either. Replace your copy with `pldmgr_v0.8.0.elf`; see [AUTO_UPDATES.md](AUTO_UPDATES.md#one-time-setup-with-webkit-autoloader).
+
+### 🚀 Features & UX Improvements
+- **Firmware-aware updates**: Neo compares the console's firmware with what a release and the catalog say they support. A release that isn't for your firmware is never installed automatically and needs a confirmation by hand.
+- **Kernel payloads wait for you**: kstuff, etaHEN, Linux loaders and similar payloads now default to *Notify only*. Other policies you saved don't change; an old *Safe* on such a payload goes back to *Notify only*, because Neo 0.7 also saved it when you hadn't chosen it.
+- **Follow one repository**: a payload that follows its own repository ignores the catalog completely, so an official release with a higher number no longer replaces, for example, a 14.23 build of kstuff. Moving to such a repository is offered as a *switch* and never happens by itself.
+- **From GitHub**: install a payload straight from a repository's release and keep it updated from there. Releases that ship a `.zip` with one payload work too.
+- **New interface**: redesigned from the ground up around the console itself, for the couch and the phone. A curved white plate carries the menu, and the light along its edge shows how things are going: white when everything runs, pulsing blue while Neo works, amber when something waits for you, red when something failed. Text and controls are larger on the PS5.
+- **Updates page and next start**: decisions that wait for you have their own page in the main menu, and the dashboard shows what will load at the next start and which versions.
+- **Get payloads in three parts**: the catalog, what is installed, and *Add your own* (GitHub, USB or an upload from your phone or computer).
+- **Upstream v0.6.4 to v0.6.6 merged**: Go Home After Autoload, the Payload API, new categories, Hungarian, DNS fixes for NanoDNS setups, and more. See the original project's entries below.
+
+### 🛠️ Backend & Bug Fixes
+- **Crash guard**: also covers updates installed by hand, from Get payloads, through the Payload API, by upload or from USB, survives several restarts, and no longer misses a crash when another payload manager handed over to Neo.
+- **Rollback everywhere**: installs from Get payloads and the Payload API, uploads and USB imports now keep the replaced version too.
+- **ElNino autoloader**: Neo takes over from the manager that ships with it, without running the autoload list twice. See [AUTO_UPDATES.md](AUTO_UPDATES.md#setup-with-the-elnino-autoloader).
+- **Dead DNS no longer costs time**: when names can't be resolved yet, for example because NanoDNS is part of your autoload list, the installed payloads start right away and the check runs again after the sequence.
+- **Prerelease order**: releases of a followed repository are ordered by publish time, so a mistyped tag no longer hides newer builds.
+- **Autoload list follows renamed files**: when an update changes a payload's file name, entries that used the old name or path keep working.
+- **No guessed files**: a release without a file of your payload's name is no longer installed automatically; Neo asks first.
+- **Reproducible builds**: the PS5 SDK is pinned, and a build that lacks support for a required firmware fails instead of being released.
+
 ## Neo v0.7.1
 
 Based on PS5 Payload Manager v0.6.3 by PLK.
@@ -34,6 +60,41 @@ First release of Payload Manager Neo, based on PS5 Payload Manager v0.6.1 by PLK
 # PS5 Payload Manager (original project by PLK)
 
 The history below belongs to the original [PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-manager), which Neo is based on. Issue and pull request links refer to that project.
+
+## v0.6.6
+
+### 🛠️ Bug Fixes
+* **"Service Restored" Notifications**: Removed the web server health check added in v0.6.4. On some setups it kept restarting the server and showing "Service Restored" every few seconds ([#190](https://github.com/itsPLK/ps5-payload-manager/issues/190)).
+* **Stuck "Could not resolve hostname"**: Fixed DNS lookups staying broken after one failure when the secondary DNS is set to `127.0.0.2` (common in NanoDNS setups) ([#183](https://github.com/itsPLK/ps5-payload-manager/issues/183), [#186](https://github.com/itsPLK/ps5-payload-manager/pull/186)).
+
+**Full Changelog**: [v0.6.5...v0.6.6](https://github.com/itsPLK/ps5-payload-manager/compare/v0.6.5...v0.6.6)
+
+## v0.6.5
+
+### 🚀 Features & UX Improvements
+* **Payload API**: Other payloads can now check for and install their own updates, and start installed payloads, through a small HTTP API (`/api/v1/`) instead of touching Payload Manager's files. Updates come from the same catalog the payload was installed from. It can be turned off with the new **Payload API** setting. See [PAYLOAD_API.md](PAYLOAD_API.md) for details ([#170](https://github.com/itsPLK/ps5-payload-manager/issues/170)).
+* **New Payload Categories**: Added translations for the **Games**, **Files & Saves** and **Monitoring & Debugging** categories used by the official repository.
+
+**Full Changelog**: [v0.6.4...v0.6.5](https://github.com/itsPLK/ps5-payload-manager/compare/v0.6.4...v0.6.5)
+
+## v0.6.4
+
+### 🚀 Features & UX Improvements
+* **Go Home After Autoload**: Added an optional **Go Home After Autoload** setting, disabled by default. About 3 seconds after all payloads load successfully, Payload Manager goes to the PS5 home screen and the browser closes. It only applies when Payload Manager opened the browser itself, and the browser stays open if any payload fails or is skipped ([#145](https://github.com/itsPLK/ps5-payload-manager/issues/145)).
+* **New Language**:
+  * **Hungarian** (thanks to isty1974)
+
+### 🛠️ Bug Fixes
+* **Unreadable Payload Folders**: A single unreadable payload folder (for example on a damaged storage block) no longer empties the payload list, breaks autoload, or makes installs fail with "Failed to scan installed slots". Such folders are now skipped and named in the logs ([#151](https://github.com/itsPLK/ps5-payload-manager/issues/151), [#168](https://github.com/itsPLK/ps5-payload-manager/issues/168)).
+* **Payloads After elfldr in Autoload**: Payloads launched right after elfldr in the autoload sequence no longer fail with "0 bytes sent". Launching elfldr replaces the running loader, and Payload Manager now retries the connection for up to 5 seconds while the new one starts ([#154](https://github.com/itsPLK/ps5-payload-manager/issues/154)).
+* **Web Server Health Check**: Payload Manager now checks every few seconds that its web server still responds and restarts it if it doesn't, including when it failed to start earlier. This should fix rare cases where it stayed unreachable, for example after waking from Rest Mode until the network was toggled ([#166](https://github.com/itsPLK/ps5-payload-manager/issues/166)).
+* **Wake-up Notification**: Fixed an extra server restart and an "IP: 0.0.0.0" notification while the network reconnects after Rest Mode.
+* **Updates Pinned in Get Payloads**: Payloads with an available update are pinned to the top of **Get Payloads** again in every sort mode. This was lost in v0.6.0 ([#165](https://github.com/itsPLK/ps5-payload-manager/issues/165), [#162](https://github.com/itsPLK/ps5-payload-manager/pull/162), thanks to [Dang3rZone](https://github.com/Dang3rZone)).
+
+### 📖 Documentation
+* Added an **Autoload** section to the README explaining delays and where to place elfldr in the sequence.
+
+**Full Changelog**: [v0.6.3...v0.6.4](https://github.com/itsPLK/ps5-payload-manager/compare/v0.6.3...v0.6.4)
 
 ## v0.6.3
 

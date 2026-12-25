@@ -2,13 +2,16 @@ import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import LanguageDetector from 'i18next-browser-languagedetector';
 import { legacyPluralSupport } from './utils/localeSupport';
+import { unpackLocale } from './utils/unpackLocale';
 
 // Import all locales dynamically so they are bundled by Vite
 const resources = {};
 const modules = import.meta.glob('./locales/*.json', { eager: true });
+const contents = path => modules[path].default || modules[path];
+const englishKeys = Object.keys(contents('./locales/en-US.json'));
 for (const path in modules) {
   const language = path.match(/\/([^/]+)\.json$/)[1];
-  resources[language] = { translation: modules[path].default || modules[path] };
+  resources[language] = { translation: unpackLocale(englishKeys, contents(path)) };
 }
 
 i18n

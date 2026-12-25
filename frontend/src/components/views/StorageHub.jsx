@@ -1,16 +1,34 @@
-import React, { useState, useEffect, useMemo, useLayoutEffect, useRef, useCallback } from 'react'
-import { CloudDownload, Upload, Package, Database, RefreshCw, Loader2, AlertTriangle, HardDrive, Usb, ChevronDown, Globe, Search, ArrowUpDown, X } from 'lucide-react'
+import React, { useState, useEffect, useMemo, useLayoutEffect, useCallback } from 'react'
+import { CloudDownload, HardDrive, Package, RefreshCw, Trash2, Upload } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { QRCodeSVG } from 'qrcode.react'
-import { cn, isPS5, isIOS } from '../../utils/helpers'
-import { getPayloadStatus, resolveSourceDisplayName, isRepositoryPayloadVisible } from '../../utils/payloadStatus'
+import { cn, isPS5, isIOS, isSystemPayload } from '../../utils/helpers'
+import { getPayloadStatus, isOfficialSource, resolveSourceDisplayName, isRepositoryPayloadVisible } from '../../utils/payloadStatus'
+import { filterCatalog, groupCatalog } from '../../utils/catalog'
+import { ATTENTION_STATES } from '../../utils/updateTone'
 import { slug } from '../../utils/versions'
 import { formatSyncTime } from '../../utils/syncTime'
 import PayloadName from '../ui/PayloadName'
 import Modal from '../ui/Modal'
+import Button, { IconButton } from '../ui/Button'
+import Status from '../ui/Status'
+import PayloadIcon from '../ui/PayloadIcon'
+import { EmptyState, Section } from '../ui/Page'
 import { useRepository } from '../../contexts/RepositoryContext'
+import { useUpdates } from '../../contexts/UpdatesContext'
 import PayloadCard from '../ui/PayloadCard'
 import PayloadDetailPanel from '../ui/PayloadDetailPanel'
+import AddFromGithub from './AddFromGithub'
+
+const DEFAULT_FILTERS = { search: '', category: '', source: '', show: 'all' }
+const LIST = 'grid grid-cols-1 xl:grid-cols-2 gap-2'
+// The USB import is a page of its own; coming back from it returns to the tab it was opened from.
+let returnTab = null
+
+const Select = ({ label, value, onChange, children }) => (
+  <select aria-label={label} title={label} value={value} onChange={event => onChange(event.target.value)}
+    className="field w-full min-w-0 text-base">{children}</select>
+)
 
 const StorageHub = ({
   items = [],
@@ -32,16 +50,24 @@ const StorageHub = ({
   externalLinkUrl,
   setExternalLinkUrl,
   installingPayloadId = null,
+  onLaunch,
+  onNavigate,
+  onRefresh,
+  onSaveConfig,
+  showConfirm,
+  addToast,
 }) => {
   const { t, i18n } = useTranslation()
   const multiSources = config?.MULTI_SOURCES_ENABLED === true
 
-  const { sources, repoData, loading, error, fetchRemote } = useRepository()
+  const { sources, repoData, loading, error, fetchRemote, findRepoEntryById } = useRepository()
+  const { status: updates, firmware: updateFirmware, reload: reloadUpdates } = useUpdates()
+  const firmware = updateFirmware || self?.firmware || ''
 
-  const [expandedSource, setExpandedSource] = useState(null) // id of expanded catalog
-  const [search, setSearch] = useState('')
-  const [isSearchOpen, setIsSearchOpen] = useState(false)
-  const searchInputRef = useRef(null)
+  const [tab, setTab] = useState(() => returnTab || 'catalog') // catalog, installed, add
+  useEffect(() => { returnTab = null }, [])
+  const [filters, setFilters] = useState(DEFAULT_FILTERS)
+  const setFilter = (name, value) => setFilters(previous => ({ ...previous, [name]: value }))
   const [sortMode, setSortMode] = useState(() => {
     return localStorage.getItem('repoSortMode') || 'name'
   })
@@ -81,10 +107,9 @@ const StorageHub = ({
   useEffect(() => {
     if (scrollTarget) {
       const timer = setTimeout(() => {
-        const element = document.getElementById(scrollTarget)
-        if (element) element.scrollIntoView({ behavior: 'smooth' })
+        setTab(scrollTarget === 'usb-storage' ? 'add' : 'catalog')
         if (onClearScrollTarget) onClearScrollTarget()
-      }, 300)
+      }, 0)
       return () => clearTimeout(timer)
     }
   }, [scrollTarget, onClearScrollTarget])
@@ -122,11 +147,8 @@ const StorageHub = ({
   const resolvedPayloadData = useMemo(() => {
     if (!selectedPayload) return null
 
-    const targetPayload =
-      selectedPayload.payload ||
-      (typeof selectedPayload === 'object' && (selectedPayload.name || selectedPayload.id || selectedPayload.filename)
-        ? selectedPayload
-        : null)
+    // A deep link only names a payload. Until the catalog has it there is nothing to show or install.
+    const targetPayload = selectedPayload.payload || null
 
     const targetIdentifier =
       selectedPayload.payload?.id ||
@@ -239,11 +261,62 @@ const StorageHub = ({
     onInstall(payload, srcId, srcUrl)
   }
 
+  const conflictModal = (
+    <Modal
+      show={Boolean(conflictPrompt)}
+      title={t("storage_hub.conflict_title", "Payload Conflict")}
+      onClose={() => setConflictPrompt(null)}
+      footer={
+        <>
+          <Button onClick={() => setConflictPrompt(null)}>{t("common.cancel", "Cancel")}</Button>
+          <Button
+            onClick={() => {
+              const cp = conflictPrompt
+              setConflictPrompt(null)
+              onInstall(cp.payload, cp.srcId, cp.srcUrl, {
+                mode: 'replace',
+                replaceSlot: cp.conflictSlot.slot,
+              })
+            }}
+          >
+            {t("storage_hub.conflict_replace", "Replace")}
+          </Button>
+          <Button
+            look="primary"
+            onClick={() => {
+              const cp = conflictPrompt
+              setConflictPrompt(null)
+              onInstall(cp.payload, cp.srcId, cp.srcUrl, {
+                mode: 'keep_both',
+              })
+            }}
+          >
+            {t("storage_hub.conflict_keep_both", "Keep both")}
+          </Button>
+        </>
+      }
+    >
+      <p>
+        {conflictPrompt &&
+          t(
+            "storage_hub.conflict_message",
+            "\"{{name}}\" is already installed from {{otherSource}} ({{version}}). Install from {{thisSource}} too?",
+            {
+              name: conflictPrompt.payload.name || conflictPrompt.payload.id,
+              otherSource: resolveSourceDisplayName(conflictPrompt.conflictSlot, sources),
+              version: conflictPrompt.conflictSlot.version || "",
+              thisSource: conflictPrompt.thisSourceName,
+            }
+          )}
+      </p>
+    </Modal>
+  )
+
   if (selectedPayload && !resolvedPayloadData && (loading || !repoData)) {
     return (
-      <div className="py-24 flex flex-col items-center justify-center space-y-4">
-        <Loader2 className="w-10 h-10 text-ps-blue animate-spin" />
-        <p className="text-zinc-400 font-medium">{t("storage_hub.loading", "Loading repository...")}</p>
+      <div className="py-24 flex flex-col items-center">
+        <div className="ps5-robust-spinner" />
+        <p className="mt-5 text-lg text-dim" role="status">{t("storage_hub.loading", "Loading repository...")}</p>
       </div>
     )
   }
@@ -259,7 +332,12 @@ const StorageHub = ({
           isInstalled={resolvedPayloadData.isInstalled}
           isUpdate={resolvedPayloadData.isUpdate}
           isInstalling={isDetailInstalling}
+          firmware={firmware}
           onDelete={onDelete}
+          onLaunch={slot => {
+            const p = resolvedPayloadData.payload, installed = resolvedPayloadData.statusInfo?.installedSlot
+            onLaunch(slot, { name: p.name, path: installed?.path || p.filename, version: installed?.version || p.version, icon: p.icon })
+          }}
           externalLinkUrl={externalLinkUrl}
           setExternalLinkUrl={setExternalLinkUrl}
           onClose={handleCloseDetail}
@@ -267,549 +345,273 @@ const StorageHub = ({
             handleInstallClick(p, sid, surl, sInfo || resolvedPayloadData.statusInfo)
           }}
         />
-
-        {/* Conflict Modal */}
-        <Modal
-          show={Boolean(conflictPrompt)}
-          title={t("storage_hub.conflict_title", "Payload Conflict")}
-          onClose={() => setConflictPrompt(null)}
-          footer={
-            <div className="flex flex-col sm:flex-row w-full gap-3">
-              <button
-                type="button"
-                onClick={() => setConflictPrompt(null)}
-                className="flex-1 py-3 px-4 rounded-xl bg-white/5 hover:bg-white/10 text-white font-bold uppercase text-sm transition-all"
-              >
-                {t("common.cancel", "Cancel")}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const cp = conflictPrompt
-                  setConflictPrompt(null)
-                  onInstall(cp.payload, cp.srcId, cp.srcUrl, {
-                    mode: 'replace',
-                    replaceSlot: cp.conflictSlot.slot,
-                  })
-                }}
-                className="flex-1 py-3 px-4 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-black uppercase text-sm transition-all shadow-lg"
-              >
-                {t("storage_hub.conflict_replace", "Replace")}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const cp = conflictPrompt
-                  setConflictPrompt(null)
-                  onInstall(cp.payload, cp.srcId, cp.srcUrl, {
-                    mode: 'keep_both',
-                  })
-                }}
-                className="flex-1 py-3 px-4 rounded-xl bg-ps-blue hover:bg-ps-blue/80 text-white font-black uppercase text-sm transition-all shadow-lg"
-              >
-                {t("storage_hub.conflict_keep_both", "Keep both")}
-              </button>
-            </div>
-          }
-        >
-          <p>
-            {conflictPrompt &&
-              t(
-                "storage_hub.conflict_message",
-                "\"{{name}}\" is already installed from {{otherSource}} ({{version}}). Install from {{thisSource}} too?",
-                {
-                  name: conflictPrompt.payload.name || conflictPrompt.payload.id,
-                  otherSource: resolveSourceDisplayName(conflictPrompt.conflictSlot, sources),
-                  version: conflictPrompt.conflictSlot.version || "",
-                  thisSource: conflictPrompt.thisSourceName,
-                }
-              )}
-          </p>
-        </Modal>
+        {conflictModal}
       </div>
     )
   }
 
-  return (
-    <div className="space-y-12 animate-in fade-in duration-300">
-      {/* Conflict Modal */}
-      <Modal
-        show={Boolean(conflictPrompt)}
-        title={t("storage_hub.conflict_title", "Payload Conflict")}
-        onClose={() => setConflictPrompt(null)}
-        footer={
-          <div className="flex flex-col sm:flex-row w-full gap-3">
-            <button
-              type="button"
-              onClick={() => setConflictPrompt(null)}
-              className="flex-1 py-3 px-4 rounded-xl bg-white/5 hover:bg-white/10 text-white font-bold uppercase text-sm transition-all"
-            >
-              {t("common.cancel", "Cancel")}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const cp = conflictPrompt
-                setConflictPrompt(null)
-                onInstall(cp.payload, cp.srcId, cp.srcUrl, {
-                  mode: 'replace',
-                  replaceSlot: cp.conflictSlot.slot,
-                })
-              }}
-              className="flex-1 py-3 px-4 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-black uppercase text-sm transition-all shadow-lg"
-            >
-              {t("storage_hub.conflict_replace", "Replace")}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const cp = conflictPrompt
-                setConflictPrompt(null)
-                onInstall(cp.payload, cp.srcId, cp.srcUrl, {
-                  mode: 'keep_both',
-                })
-              }}
-              className="flex-1 py-3 px-4 rounded-xl bg-ps-blue hover:bg-ps-blue/80 text-white font-black uppercase text-sm transition-all shadow-lg"
-            >
-              {t("storage_hub.conflict_keep_both", "Keep both")}
-            </button>
-          </div>
-        }
-      >
-        <p>
-          {conflictPrompt &&
-            t(
-              "storage_hub.conflict_message",
-              "\"{{name}}\" is already installed from {{otherSource}} ({{version}}). Install from {{thisSource}} too?",
-              {
-                name: conflictPrompt.payload.name || conflictPrompt.payload.id,
-                otherSource: resolveSourceDisplayName(conflictPrompt.conflictSlot, sources),
-                version: conflictPrompt.conflictSlot.version || "",
-                thisSource: conflictPrompt.thisSourceName,
-              }
-            )}
-        </p>
-      </Modal>
+  /* ---- Catalog ---- */
+  const allPayloads = enrichedSources.flatMap(src => src.payloads.map(p => ({ ...p, srcId: src.id, srcUrl: src.url, srcName: src.name })))
+  const categoryName = category => category ? t(`category.${category}`, category) : t("storage_hub.uncategorized", "Uncategorized")
+  const categories = [...new Set(allPayloads.map(p => p.category || ''))].sort((a, b) => categoryName(a).localeCompare(categoryName(b)))
+  const { entries, hidden } = filterCatalog(allPayloads, filters)
+  const groups = groupCatalog(entries, { sort: sortMode, categoryName })
+  const lastSync = Math.max(0, ...enrichedSources.map(src => src.last_update || 0))
+  const groupTitle = group => group.title || {
+    updates: t("storage_hub.group_updates", "Updates available"),
+    rest: t("storage_hub.group_rest", "Payloads"),
+    'other-firmware': firmware
+      ? t("storage_hub.group_other_firmware", "Not for firmware {{firmware}}", { firmware })
+      : t("storage_hub.group_other_firmware_unknown", "For other firmwares"),
+  }[group.id]
+  const failedSources = enrichedSources.filter(src => src.error)
 
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <h2 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight min-w-0">
-          {t("storage_hub.title_1", "Get")} <span className="text-ps-blue">{t("storage_hub.title_2", "Payloads")}</span>
-        </h2>
-
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto min-w-0 max-w-full">
-          {isSearchOpen ? (
-            <div className="flex items-center bg-black/40 border border-white/10 rounded-full px-3 py-1.5 sm:px-4 sm:py-2 focus-within:border-ps-blue/50 transition-all w-full sm:w-64 md:w-80 max-w-full">
-              <Search className="w-4 h-4 sm:w-5 sm:h-5 text-ps-blue mr-2 shrink-0" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                placeholder={t("storage_hub.search_placeholder", "Search payloads by name or description...")}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="bg-transparent border-none outline-none text-white w-full text-xs sm:text-sm font-medium placeholder:text-zinc-600 min-w-0"
-                autoFocus
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    setIsSearchOpen(false)
-                    setSearch('')
-                  }
-                }}
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch('')}
-                  className="p-1 hover:text-white text-zinc-500 shrink-0"
-                  title={t("app.buttons.clear", "Clear")}
-                >
-                  <X className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsSearchOpen(false)
-                  setSearch('')
-                }}
-                className="p-1 hover:text-white text-zinc-500 ml-1 shrink-0"
-                title={t("app.buttons.close", "Close")}
-              >
-                <X className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setIsSearchOpen(true)}
-              className={cn(
-                "p-3 rounded-full transition-colors flex items-center justify-center",
-                search ? "bg-ps-blue/20 text-ps-blue" : "bg-white/5 text-zinc-400 hover:text-white hover:bg-white/10"
-              )}
-              title={t("storage_hub.search_placeholder", "Search payloads by name or description...")}
-            >
-              <Search className="w-6 h-6" />
-            </button>
-          )}
-
-          <div className="relative">
-            <button
-              type="button"
-              className={cn(
-                "p-3 rounded-full transition-colors flex items-center justify-center",
-                sortMode !== 'name' ? "bg-ps-blue/20 text-ps-blue" : "bg-white/5 text-zinc-400 hover:text-white hover:bg-white/10"
-              )}
-              title={`${t("storage_hub.sort_by", "Sort by:")} ${
-                sortMode === 'category'
-                  ? t("storage_hub.sort_category", "Category")
-                  : sortMode === 'update_time'
-                  ? t("storage_hub.sort_time", "Update Time")
-                  : t("storage_hub.sort_name", "Name")
-              }`}
-            >
-              <ArrowUpDown className="w-6 h-6" />
-            </button>
-            <select
-              value={sortMode}
-              onChange={(e) => handleSortChange(e.target.value)}
-              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-              title={t("storage_hub.sort_by", "Sort by:")}
-            >
-              <option value="name" className="bg-[#121214] text-white">{t("storage_hub.sort_name", "Name")}</option>
-              <option value="category" className="bg-[#121214] text-white">{t("storage_hub.sort_category", "Category")}</option>
-              <option value="update_time" className="bg-[#121214] text-white">{t("storage_hub.sort_time", "Update Time")}</option>
-            </select>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => fetchRemote(true)}
-            disabled={loading}
-            className="p-3 rounded-full transition-colors flex items-center justify-center bg-white/5 text-zinc-400 hover:text-white hover:bg-white/10 disabled:opacity-50"
-            title={t("storage_hub.refresh", "Refresh Repository")}
-          >
-            <RefreshCw className={cn("w-6 h-6", loading && "animate-spin text-ps-blue")} />
-          </button>
-
-          {!isPS5 && (
-            <label
-              className="p-3 rounded-full transition-colors flex items-center justify-center bg-white/5 text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer"
-              title={t("storage_hub.upload_btn", "Upload ELF Payload")}
-            >
-              <Upload className="w-6 h-6" />
-              <input type="file" className="hidden" onChange={onUpload} accept={isIOS ? undefined : ".elf,.bin"} />
-            </label>
-          )}
-        </div>
+  const catalog = (
+    <section id="cloud-repository" className="min-w-0">
+      <div className={cn('grid gap-3 mb-6 grid-cols-2', enrichedSources.length > 1
+        ? 'lg:grid-cols-4 min-[1700px]:grid-cols-[minmax(0,1fr)_repeat(4,12.5rem)]' : 'lg:grid-cols-3 min-[1700px]:grid-cols-[minmax(0,1fr)_repeat(3,12.5rem)]')}>
+        <input type="search" value={filters.search} onChange={event => setFilter('search', event.target.value)}
+          onKeyDown={event => { if (event.key === 'Escape') setFilter('search', '') }}
+          aria-label={t("storage_hub.search_placeholder", "Search by name, maker or description")}
+          placeholder={t("storage_hub.search_short", "Search payloads")}
+          className="field w-full col-span-2 lg:col-span-full min-[1700px]:col-span-1 text-lg" />
+        <Select label={t("storage_hub.filter_show", "Show")} value={filters.show} onChange={value => setFilter('show', value)}>
+          <option value="all">{t("storage_hub.show_all", "Everything")}</option>
+          <option value="updates">{t("storage_hub.group_updates", "Updates available")}</option>
+          <option value="new">{t("storage_hub.show_new", "Not installed")}</option>
+          <option value="firmware">{t("storage_hub.show_firmware", "Hide other firmwares")}</option>
+        </Select>
+        <Select label={t("storage_hub.sort_category", "Category")} value={filters.category} onChange={value => setFilter('category', value)}>
+          <option value="">{t("storage_hub.all_categories", "All categories")}</option>
+          {categories.filter(Boolean).map(category => <option key={category} value={category}>{categoryName(category)}</option>)}
+        </Select>
+        {enrichedSources.length > 1 && (
+          <Select label={t("storage_hub.filter_source", "Source")} value={filters.source} onChange={value => setFilter('source', value)}>
+            <option value="">{t("storage_hub.all_sources", "All sources")}</option>
+            {enrichedSources.map(src => <option key={src.id} value={src.id}>{src.name}</option>)}
+          </Select>
+        )}
+        <Select label={t("storage_hub.sort_by", "Sort by:")} value={sortMode} onChange={handleSortChange}>
+          <option value="name">{t("storage_hub.sorted_name", "By name")}</option>
+          <option value="category">{t("storage_hub.sorted_category", "By category")}</option>
+          <option value="update_time">{t("storage_hub.sorted_time", "Newest first")}</option>
+        </Select>
       </div>
 
-      {/* Cloud Repository Section */}
-      <section id="cloud-repository" className="space-y-6 -mx-3 sm:-mx-6 md:-mx-10 lg:-mx-11">
-        {loading && !repoData ? (
-          <div className="py-24 glass-panel rounded-ps-3xl border-white/5 flex flex-col items-center justify-center space-y-6">
-            <Loader2 className="w-16 h-16 text-ps-blue animate-spin" />
-            <p className="label-caps">{t("storage_hub.syncing", "Syncing with Repository...")}</p>
-          </div>
-        ) : error ? (
-          <div className="py-20 glass-card rounded-ps-3xl border-red-500/20 flex flex-col items-center justify-center space-y-6 bg-red-950/5">
-            <AlertTriangle className="w-16 h-16 text-red-500 opacity-50" />
-            <div className="text-center">
-              <p className="text-xl font-bold text-white uppercase tracking-tight">{t("storage_hub.repo_unavailable", "Repository Unavailable")}</p>
-              <p className="text-zinc-500 mt-1">{t("storage_hub.repo_unavailable_desc", "Check your internet connection and try again.")}</p>
-            </div>
-            <button onClick={() => fetchRemote(true)} className="px-8 py-3 bg-white/5 border border-white/10 hover:bg-white/10 text-white rounded-xl font-bold uppercase text-xs transition-all">{t("storage_hub.retry_btn", "Retry Connection")}</button>
-          </div>
-        ) : enrichedSources.length > 0 ? (
-          /* ===== REPOSITORY CATALOGS ===== */
-          <div className="space-y-4">
-            {enrichedSources.map((src) => {
-              let availablePayloads = [...src.payloads]
-
-              if (search.trim() !== '') {
-                const q = search.toLowerCase()
-                availablePayloads = availablePayloads.filter(
-                  (p) =>
-                    (p.name && p.name.toLowerCase().includes(q)) ||
-                    (p.id && p.id.toLowerCase().includes(q)) ||
-                    (p.filename && p.filename.toLowerCase().includes(q)) ||
-                    (p.description && p.description.toLowerCase().includes(q))
-                )
-              }
-
-              // Auto-expand if there's only 1 source, otherwise respect state or active search
-              const isExpanded =
-                enrichedSources.length === 1 || expandedSource === src.id || search.trim() !== ''
-
-              let hasMultipleCategories = false
-              let groupedPayloads = {}
-              let categories = []
-
-              if (sortMode === 'category' && search.trim() === '') {
-                groupedPayloads = availablePayloads.reduce((acc, p) => {
-                  const catName = p.category ? t(`category.${p.category}`, p.category) : t("storage_hub.uncategorized", "Uncategorized")
-                  if (!acc[catName]) acc[catName] = []
-                  acc[catName].push(p)
-                  return acc
-                }, {})
-                categories = Object.keys(groupedPayloads).sort()
-                hasMultipleCategories = categories.length > 1
-              } else {
-                availablePayloads.sort((a, b) => {
-                  if (sortMode === 'update_time') {
-                    const dateA = a.last_update || ''
-                    const dateB = b.last_update || ''
-                    return dateB.localeCompare(dateA)
-                  } else if (sortMode === 'name') {
-                    const nameA = a.name || a.filename || ''
-                    const nameB = b.name || b.filename || ''
-                    return nameA.localeCompare(nameB)
-                  }
-                  return 0
-                })
-              }
-
-              return (
-                <div
-                  key={src.id}
-                  className={cn(
-                    multiSources
-                      ? "bg-ps-card border border-ps-border rounded-ps-3xl overflow-hidden"
-                      : "flex flex-col space-y-4"
-                  )}
-                >
-                  {!multiSources && src.last_update > 0 && (
-                    <p className="px-3 sm:px-4 text-xs uppercase tracking-widest text-zinc-500">
-                      {t("storage_hub.last_sync", "Last Sync: {{date}}", {
-                        date: formatSyncTime(src.last_update, i18n.resolvedLanguage, isPS5),
-                      })}
-                    </p>
-                  )}
-
-                  {multiSources && (
-                    <button
-                      onClick={() => setExpandedSource(isExpanded ? null : src.id)}
-                      className="w-full flex items-center justify-between px-4 py-3.5 sm:px-6 sm:py-4 md:px-6 md:py-5 hover:bg-white/5 transition-colors"
-                    >
-                      <div className="flex items-center space-x-4">
-                        <div className="p-2.5 bg-ps-blue/10 rounded-xl">
-                          <Globe className="w-5 h-5 text-ps-blue" />
-                        </div>
-                        <div className="text-left">
-                          <p className="font-bold text-white text-lg">{src.name}</p>
-                          {src.error && (
-                            <p className="text-xs text-red-400 flex items-center space-x-1 mt-0.5">
-                              <AlertTriangle className="w-3 h-3" />
-                              <span>{t("storage_hub.fetch_failed", "Fetch failed")}</span>
-                            </p>
-                          )}
-                          {src.last_update > 0 && (
-                            <p className="text-xs text-zinc-500 uppercase tracking-widest mt-1">
-                              {t("storage_hub.updated_at", "Updated {{date}}", {
-                                date: formatSyncTime(src.last_update, i18n.resolvedLanguage, isPS5),
-                              })}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex items-center space-x-3">
-                        <span className="px-3 py-1 rounded-full bg-white/5 text-zinc-500 text-xs font-bold">
-                          {t("storage_hub.payload_count", "{{count}} payloads", { count: availablePayloads.length })}
-                        </span>
-                        {enrichedSources.length > 1 && (
-                          <ChevronDown
-                            className={cn(
-                              "w-5 h-5 text-zinc-500 transition-transform",
-                              isExpanded && "rotate-180"
-                            )}
-                          />
-                        )}
-                      </div>
-                    </button>
-                  )}
-
-                  {isExpanded && (
-                    <div className={cn(multiSources ? "border-t border-white/5 p-3 sm:p-4 md:p-4.5" : "")}>
-                      {src.payloads.length === 0 ? (
-                        <div className="py-12 flex flex-col items-center justify-center space-y-3 text-zinc-600">
-                          <p className="text-sm font-bold uppercase tracking-widest italic">
-                            {t("storage_hub.source_empty", "Source is empty")}
-                          </p>
-                        </div>
-                      ) : hasMultipleCategories ? (
-                        categories.map((cat) => (
-                          <div key={cat} className="space-y-4 mb-8 last:mb-0">
-                            <h4 className="text-white/80 font-bold uppercase tracking-widest text-sm px-2">{cat}</h4>
-                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4 md:gap-5">
-                              {groupedPayloads[cat].map((p) => (
-                                <PayloadCard
-                                  key={p.id || p.filename}
-                                  payload={p}
-                                  statusInfo={p.statusInfo}
-                                  isUpdate={p.isUpdate}
-                                  isInstalled={p.isInstalled}
-                                  onClick={() =>
-                                    handlePayloadSelect({
-                                      payload: p,
-                                      srcId: src.id,
-                                      srcUrl: src.url,
-                                      statusInfo: p.statusInfo,
-                                      isInstalled: p.isInstalled,
-                                      isUpdate: p.isUpdate,
-                                    })
-                                  }
-                                />
-                              ))}
-                            </div>
-                          </div>
-                        ))
-                      ) : (
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4 md:gap-5">
-                          {availablePayloads.map((p) => (
-                            <PayloadCard
-                              key={p.id || p.filename}
-                              payload={p}
-                              statusInfo={p.statusInfo}
-                              isUpdate={p.isUpdate}
-                              isInstalled={p.isInstalled}
-                              onClick={() =>
-                                handlePayloadSelect({
-                                  payload: p,
-                                  srcId: src.id,
-                                  srcUrl: src.url,
-                                  statusInfo: p.statusInfo,
-                                  isInstalled: p.isInstalled,
-                                  isUpdate: p.isUpdate,
-                                })
-                              }
-                            />
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        ) : (
-          <div className="py-20 border-2 border-dashed border-white/5 rounded-ps-3xl flex flex-col items-center justify-center space-y-4 bg-white/[0.01]">
-            <CloudDownload className="w-16 h-16 text-white/5" />
-            <p className="text-zinc-500 font-bold uppercase tracking-widest text-sm italic">
-              {t("storage_hub.repo_empty", "Repository is empty")}
-            </p>
-          </div>
-        )}
-      </section>
-
-      {/* USB Storage Section */}
-      <section id="usb-storage" className="space-y-6 -mx-3 sm:-mx-6 md:-mx-10 lg:-mx-11">
-        <div className="flex items-center justify-between px-3 sm:px-4 md:px-6">
-          <h3 className="label-caps !text-ps-blue flex items-center space-x-4 text-lg">
-            <HardDrive className="w-6 h-6" />
-            <span>{t("storage_hub.usb_storage_title", "USB Storage")}</span>
-          </h3>
-          <span className="bg-ps-blue/5 px-4 py-1 rounded-full text-ps-blue font-bold text-xs border border-ps-blue/20">
-            {t("storage_hub.files_count", "{{count}} File", {
-              count: payloads.filter((p) => p.includes('/mnt/usb')).length,
-            })}
-          </span>
+      {error && allPayloads.length > 0 && (
+        <Status tone="fault" className="mb-6 leading-snug">{t("storage_hub.saved_list", "The catalog could not be refreshed. This is the list from last time.")}</Status>
+      )}
+      {failedSources.map(src => (
+        <div key={src.id} className="mb-6">
+          <Status tone="fault" className="leading-snug">{t("storage_hub.source_failed", "{{name}} could not be refreshed", { name: src.name })}</Status>
         </div>
+      ))}
 
-        <div className={cn("grid gap-4", isPS5 ? "grid-cols-2" : "grid-cols-1 lg:grid-cols-2")}>
-          {payloads.filter((p) => p.includes('/mnt/usb')).length === 0 ? (
-            <div className="col-span-full py-20 border-2 border-dashed border-white/5 rounded-ps-3xl flex flex-col items-center justify-center space-y-6 bg-white/[0.01]">
-              <div className="relative">
-                <HardDrive className="w-16 h-16 text-white/5" />
-                {!config?.SCAN_USB_PAYLOADS && (
-                  <div className="absolute -top-1 -right-1 bg-amber-500/20 rounded-full p-1 border border-amber-500/50">
-                    <AlertTriangle className="w-4 h-4 text-amber-500" />
-                  </div>
-                )}
-              </div>
-              <div className="text-center space-y-2">
-                <p className="text-zinc-500 font-bold uppercase tracking-widest text-sm italic">
-                  {t("storage_hub.no_usb_payloads", "No USB Payloads Found")}
-                </p>
-                {!config?.SCAN_USB_PAYLOADS && (
-                  <p className="text-xs text-zinc-600 max-w-xs mx-auto leading-relaxed">
-                    {t("storage_hub.usb_scan_disabled_1", "Extended USB scanning is currently disabled.")} <br />
-                    <span
-                      dangerouslySetInnerHTML={{
-                        __html: t(
-                          "storage_hub.usb_scan_disabled_2",
-                          "Enable <strong>\"Scan USB Payloads\"</strong> in settings to search for payloads on connected drives."
-                        ),
-                      }}
-                    />
-                  </p>
-                )}
-              </div>
-            </div>
-          ) : (
-            payloads
-              .filter((p) => p.includes('/mnt/usb'))
-              .map((path) => {
-                return (
-                  <div
-                    key={path}
-                    className="group flex flex-row items-center justify-between p-4 md:p-6 glass-card rounded-ps-2xl border-white/10 hover:border-ps-blue/30 gap-4"
-                  >
-                    <div className="flex items-center space-x-4 md:space-x-6 min-w-0">
-                      <div className="p-3 md:p-4 bg-white/5 rounded-2xl group-hover:bg-ps-blue/10 transition-colors shrink-0">
-                        <Usb className="w-6 h-6 md:w-8 md:h-8 text-zinc-400 group-hover:text-ps-blue transition-colors" />
-                      </div>
-                      <div className="space-y-1 min-w-0 flex-1">
-                        <PayloadName path={path} className="text-xl md:text-2xl text-white" stacked hideIcon={true} />
-                        <p className="text-[10px] text-zinc-600 font-medium font-mono uppercase tracking-tighter opacity-60 truncate">
-                          {path}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center shrink-0">
-                      <button
-                        onClick={() => onImportFromUsb(path)}
-                        className="flex items-center space-x-2 md:space-x-3 px-4 md:px-6 py-3 md:py-4 bg-white/5 hover:bg-ps-blue text-white rounded-xl font-bold text-xs md:text-sm transition-all border border-white/10 hover:border-ps-blue group/btn"
-                      >
-                        <Database className="w-4 h-4 md:w-5 md:h-5 text-ps-blue group-hover/btn:text-white transition-colors" />
-                        <span>{t("storage_hub.move_internal_btn", "Move to Internal")}</span>
-                      </button>
-                    </div>
-                  </div>
-                )
-              })
-          )}
+      {loading && !repoData ? (
+        <div className="panel py-20 flex flex-col items-center">
+          <div className="ps5-robust-spinner" />
+          <p className="mt-5 text-lg text-dim" role="status">{t("storage_hub.syncing", "Syncing with Repository...")}</p>
         </div>
-      </section>
+      ) : allPayloads.length === 0 ? (
+        error ? (
+          <EmptyState icon={CloudDownload} title={t("storage_hub.repo_unavailable", "Repository Unavailable")}
+            action={<Button look="primary" busy={loading} onClick={() => fetchRemote(true)}>{t("storage_hub.retry_btn", "Retry Connection")}</Button>}>
+            {t("storage_hub.repo_unavailable_desc", "Check your internet connection and try again.")}
+          </EmptyState>
+        ) : <EmptyState icon={CloudDownload} title={t("storage_hub.repo_empty", "Repository is empty")} />
+      ) : groups.length === 0 ? (
+        <EmptyState icon={Package} title={t("storage_hub.no_match", "No payload matches")}
+          action={<Button look="primary" onClick={() => setFilters(DEFAULT_FILTERS)}>{t("storage_hub.show_everything", "Show everything")}</Button>} />
+      ) : groups.map((group, index) => (
+        <Section key={group.id} className="mb-8" title={index === 0 && group.id === 'rest' ? '' : groupTitle(group)}
+          actions={(index > 0 || group.id !== 'rest') && <span className="text-base text-dim">{t("storage_hub.payload_count", "{{count}} payloads", { count: group.entries.length })}</span>}>
+          <div className={LIST}>
+            {group.entries.map(({ srcId, srcUrl, srcName, ...p }) => (
+              <PayloadCard
+                key={`${srcId}/${p.id || p.filename}`}
+                payload={p}
+                statusInfo={p.statusInfo}
+                firmware={firmware}
+                sourceName={filters.source || isOfficialSource(srcName, srcUrl) ? '' : srcName}
+                onClick={() =>
+                  handlePayloadSelect({
+                    payload: p,
+                    srcId,
+                    srcUrl,
+                    statusInfo: p.statusInfo,
+                    isInstalled: p.isInstalled,
+                    isUpdate: p.isUpdate,
+                  })
+                }
+              />
+            ))}
+          </div>
+        </Section>
+      ))}
 
-      {/* Footer Info for PS5 */}
-      {isPS5 && (
-        <div
-          className={cn(
-            "glass-card p-6 md:p-10 rounded-ps-3xl flex items-center gap-8 md:gap-12 border-white/10 bg-black/40 mt-12 md:mt-16",
-            isPS5 ? "flex-row" : "flex-col md:flex-row"
-          )}
-        >
-          <div className="flex flex-col items-center space-y-4 md:space-y-6 shrink-0">
-            <div className="bg-white p-4 md:p-6 rounded-3xl">
-              <QRCodeSVG value={`http://${ip}:8084`} size={isPS5 ? 160 : 120} level="M" />
-            </div>
-            <code className="text-white font-mono text-base md:text-lg font-black opacity-90 italic tracking-tight uppercase">
-              {ip}:8084
-            </code>
-          </div>
-          <div className="flex-1 space-y-3 md:space-y-4 text-center md:text-left">
-            <h4 className="label-caps !text-white !opacity-100 text-xl md:text-2xl tracking-widest flex items-center justify-center md:justify-start space-x-3 md:space-x-4">
-              <div className="w-1.5 h-6 md:w-2 md:h-8 bg-ps-blue rounded-full" />
-              <span>{t("storage_hub.remote_management_title", "Remote Management")}</span>
-            </h4>
-            <p className="text-lg md:text-xl text-zinc-400 leading-relaxed italic font-medium max-w-3xl">
-              {t(
-                "storage_hub.remote_management_desc",
-                "Access this dashboard from your computer or phone to manage and upload payloads directly from your local network."
-              )}
-            </p>
-          </div>
+      {hidden > 0 && (
+        <div className="flex flex-wrap items-center -m-1.5">
+          <span className="m-1.5 text-lg text-dim">{t("storage_hub.hidden_firmware", "Hidden because they are for other firmwares: {{total}}", { total: hidden })}</span>
+          <Button small className="m-1.5" onClick={() => setFilter('show', 'all')}>{t("storage_hub.show_them", "Show them")}</Button>
         </div>
       )}
+    </section>
+  )
+
+  /* ---- Installed ---- */
+  const installedItems = items
+    .filter(item => item?.slot && item.id !== 'pldmgr' && !isSystemPayload(item.filename) && !isSystemPayload(item.name))
+    .map(item => {
+      const entry = item.kind === 'repo' ? findRepoEntryById(item.id, item.source_url) : null
+      const update = updates?.items?.find(row => row.slot === item.slot)
+      return { item, entry, update, name: item.name || entry?.name || update?.name || item.filename }
+    })
+    .sort((a, b) => a.name.localeCompare(b.name))
+
+  const originOf = ({ item, update }) => update?.pinned && update.repo
+    ? t("storage_hub.origin_repo", "Follows {{repo}}", { repo: update.repo })
+    : item.kind === 'repo' ? resolveSourceDisplayName(item, sources)
+      : item.origin === 'usb' ? t("storage_hub.origin_usb", "Added from USB") : t("storage_hub.origin_upload", "Uploaded by you")
+
+  const installed = installedItems.length === 0 ? (
+    <EmptyState icon={Package} title={t("storage_hub.none_installed", "Nothing installed yet")}
+      action={<Button look="primary" onClick={() => setTab('catalog')}>{t("storage_hub.browse", "Browse the catalog")}</Button>} />
+  ) : (
+    <div className={cn(LIST, 'xl:gap-x-10')}>
+      {installedItems.map(row => {
+        const { item, entry, update, name } = row
+        const version = item.version || t("updates.unknown_version", "unknown version")
+        const waiting = ATTENTION_STATES.includes(update?.state)
+        const content = (
+          <>
+            <PayloadIcon icon={entry?.icon} name={item.filename} className="w-12 h-12 sm:w-14 sm:h-14 rounded-control" />
+            <span className="block ml-3 sm:ml-4 flex-1 min-w-0">
+              <PayloadName path={item.filename} hideVersion hideIcon displayName={name} className="font-display text-xl text-fg" />
+              <span className="sm:hidden block truncate text-base leading-snug text-dim">{version}</span>
+              <span className="block truncate text-base leading-snug text-dim">{originOf(row)}</span>
+            </span>
+            <span className="ml-4 shrink-0 flex flex-col items-end text-right">
+              {waiting && <Status tone="held">{t("storage_hub.update_badge", "Update")}</Status>}
+              <span className="hidden sm:block max-w-[10rem] truncate text-base text-dim">{version}</span>
+            </span>
+          </>
+        )
+        const rowClass = 'group flex-1 min-w-0 flex items-center p-3 pr-4 text-left bg-bay border border-transparent rounded-tile'
+        // A waiting update is decided on the Updates page; everything else opens its catalog entry, if it has one.
+        const open = waiting ? () => onNavigate('updates') : entry && (() => handlePayloadSelect({ payload: entry, srcId: entry.source_id, srcUrl: entry.source_url }))
+        return (
+          <div key={item.slot} className="flex items-stretch min-w-0" data-installed={item.slot}>
+            {open ? <button type="button" className={cn('plate tile', rowClass)} onClick={open}>{content}</button> : <div className={rowClass}>{content}</div>}
+            <IconButton icon={Trash2} look="quiet" label={t("storage_hub.remove_name", "Remove {{name}}", { name })} className="ml-2 h-auto rounded-tile"
+              onClick={() => onDelete(item.slot, name)} />
+          </div>
+        )
+      })}
+    </div>
+  )
+
+  /* ---- Add your own ---- */
+  const usbFiles = payloads.filter(p => p.includes('/mnt/usb'))
+  const add = (
+    <div className="xl:flex xl:items-start">
+      <Section title={t("github.title", "From GitHub")} className="xl:flex-1 min-w-0">
+        <AddFromGithub firmware={firmware} showConfirm={showConfirm} onLaunch={onLaunch} onSaveConfig={onSaveConfig} onNavigate={onNavigate} addToast={addToast}
+          onInstalled={() => { onRefresh(); reloadUpdates() }} />
+      </Section>
+      <div className="xl:flex-1 xl:ml-8 min-w-0">
+        <section id="usb-storage">
+          <Section title={t("storage_hub.from_usb", "From a USB drive")}>
+            {usbFiles.length === 0 ? (
+              <div className="panel p-5 md:p-6 flex items-start">
+                <HardDrive className="w-8 h-8 mr-5 shrink-0 text-faint" strokeWidth={1.5} />
+                <div className="min-w-0 text-lg leading-snug text-dim max-w-[60ch]">
+                  <p className="text-fg">{t("storage_hub.no_usb_payloads", "No USB Payloads Found")}</p>
+                  {config?.SCAN_USB_PAYLOADS ? (
+                    <p className="mt-1">{t("storage_hub.usb_hint", "Put an .elf or .bin file on a USB drive and plug it into the console.")}</p>
+                  ) : (
+                    <p className="mt-1">
+                      {t("storage_hub.usb_scan_disabled_1", "Extended USB scanning is currently disabled.")}{' '}
+                      <span
+                        dangerouslySetInnerHTML={{
+                          __html: t(
+                            "storage_hub.usb_scan_disabled_2",
+                            "Enable <strong>\"Scan USB Payloads\"</strong> in settings to search for payloads on connected drives."
+                          ),
+                        }}
+                      />
+                    </p>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-2">
+                {usbFiles.map(path => (
+                  <div key={path} className="panel flex flex-wrap items-center p-4 pl-5">
+                    <div className="flex-1 min-w-[12rem] mr-4 my-1">
+                      <PayloadName path={path} hideIcon className="font-display text-xl text-fg" hideVersion />
+                      <p className="text-base leading-snug text-dim break-all">{path}</p>
+                    </div>
+                    <Button className="my-1" onClick={() => { returnTab = 'add'; onImportFromUsb(path) }}>{t("storage_hub.import_btn", "Import")}</Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Section>
+        </section>
+
+        <Section title={t("storage_hub.from_device", "From a phone or computer")}>
+          <div className="panel p-5 md:p-6 flex items-center">
+            {isPS5 ? (
+              <>
+                <div className="p-3 mr-6 shrink-0 bg-white rounded-control"><QRCodeSVG value={`http://${ip}:8084`} size={140} level="M" /></div>
+                <div className="min-w-0">
+                  <p className="text-lg leading-snug text-dim">{t("storage_hub.device_hint", "Open this address on a phone or computer in the same network and upload the file there.")}</p>
+                  <p className="mt-2 font-display font-bold text-2xl text-fg break-all">{ip}:8084</p>
+                </div>
+              </>
+            ) : (
+              <div className="min-w-0">
+                <p className="text-lg leading-snug text-dim">{t("storage_hub.upload_hint", "Choose an .elf or .bin file on this device. It is stored on the console.")}</p>
+                <label data-upload className="plate relative mt-4 inline-flex items-center justify-center min-h-[3rem] px-5 border border-transparent rounded-control bg-fill text-fg font-display font-bold text-lg cursor-pointer overflow-hidden">
+                  <Upload className="w-5 h-5 mr-2.5 shrink-0" />
+                  <span>{t("storage_hub.upload_btn", "Upload a file")}</span>
+                  <input type="file" aria-label={t("storage_hub.upload_btn", "Upload a file")} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                    onChange={onUpload} accept={isIOS ? undefined : ".elf,.bin"} />
+                </label>
+              </div>
+            )}
+          </div>
+        </Section>
+      </div>
+    </div>
+  )
+
+  const tabs = [
+    { id: 'catalog', label: t("storage_hub.tab_catalog", "Catalog"), count: allPayloads.length },
+    { id: 'installed', label: t("storage_hub.installed_badge", "Installed"), count: installedItems.length },
+    { id: 'add', label: t("storage_hub.tab_add", "Add your own") },
+  ]
+  return (
+    <div className="min-w-0">
+      {conflictModal}
+      <div className="flex items-start justify-between mb-6">
+        <h2 className="min-w-0 text-4xl md:text-5xl leading-none text-fg pt-1">{t("storage_hub.title", "Get payloads")}</h2>
+        <div className="ml-4 flex items-center">
+          {lastSync > 0 && <span className="hidden sm:block mr-4 text-base text-dim text-right">
+            {t("storage_hub.last_sync", "Last sync: {{date}}", { date: formatSyncTime(lastSync, i18n.resolvedLanguage, isPS5) })}
+          </span>}
+          <IconButton icon={RefreshCw} label={t("storage_hub.refresh", "Refresh the catalog")} iconClassName={cn(loading && 'animate-spin')}
+            disabled={loading} onClick={() => fetchRemote(true)} />
+        </div>
+      </div>
+      <div className="flex -m-1 mb-6">
+        {tabs.map(({ id, label, count }) => (
+          <Button key={id} data-tab={id} aria-pressed={tab === id} className={cn('m-1 px-1 sm:px-5 flex-1 sm:flex-none sm:text-xl whitespace-nowrap', tab === id && 'is-on')} onClick={() => setTab(id)}>
+            {label}{count > 0 && <span className="ml-1.5 sm:ml-2 text-dim">{count}</span>}
+          </Button>
+        ))}
+      </div>
+      {tab === 'catalog' ? catalog : tab === 'installed' ? installed : add}
     </div>
   )
 }

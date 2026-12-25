@@ -15,6 +15,7 @@
 #include "utils.h"
 #include "config.h"
 #include "json_helpers.h"
+#include "install_stubs.h"
 
 static const char *fail_op;
 static int fail_at, hits, triggered, crash_phase, double_rename_failure;
@@ -52,7 +53,10 @@ int storage_test_close(int fd) { int rc=close(fd); return fault("close") ? -1 : 
 int storage_test_mkdir(const char *p,mode_t mode) { return fault("mkdir") ? -1 : mkdir(p,mode); }
 char *storage_test_mkdtemp(char *p) { return fault("mkdtemp") ? NULL : mkdtemp(p); }
 int storage_test_mkstemp(char *p) { return fault("mkstemp") ? -1 : mkstemp(p); }
+static char unreadable_path[700];
 FILE *storage_test_fopen(const char *p,const char *m) {
+    /* Models a slot on a damaged block: the read fails with EIO, not ENOENT. */
+    if (unreadable_path[0] && !strcmp(p,unreadable_path)) { errno=EIO; return NULL; }
     FILE *f=fault("open") ? NULL : fopen(p,m);
     if(crash_phase==4 && strlen(p)>7 && !strcmp(p+strlen(p)-7,"/target") && m[0]=='w')journal_file=f;
     return f;
@@ -102,10 +106,15 @@ static int operate(int which,char key[128]) {
     char json[4096];
     if(which==0)return upload("replace",key);
     if(which==1)return payload_mgr_usb_move(usb,"replace",0,json,sizeof(json));
-    return sources_repo_install(NULL,"fixture","replace",NULL,json,sizeof(json));
+    return sources_repo_install(NULL,"fixture","replace",NULL,0,json,sizeof(json));
 }
 static void verify_repo(const char *bytes) {
     char key[128];CHECK(!slot_repo_key("fixture",REPOSITORY_SOURCE_URL,key,sizeof(key)));verify(key,bytes);
+}
+static void verify_previous(const char *key,const char *bytes,const char *source_url) {
+    SlotMeta previous;char buf[64]={0};
+    CHECK(!slot_previous_version(key,&previous));CHECK(!strcmp(previous.source_url,source_url));
+    FILE *f=fopen(previous.payload_path,"rb");CHECK(f);CHECK(fread(buf,1,sizeof(buf)-1,f)==strlen(bytes));CHECK(!fclose(f));CHECK(!strcmp(buf,bytes));
 }
 static void seed_repo(void) {
     SlotMeta meta={0};char key[128],out[128];
@@ -118,7 +127,7 @@ struct job { int index,rc,repo; const char *mode; char key[128],path[640]; };
 static void *worker(void *v) {
     struct job *j=v;char msg[256];
     if (j->repo) {
-        char json[4096]; j->rc=sources_repo_install(NULL,"fixture",j->mode,NULL,json,sizeof(json));
+        char json[4096]; j->rc=sources_repo_install(NULL,"fixture",j->mode,NULL,0,json,sizeof(json));
         if (!j->rc) j->rc=json_extract_string(json,json+strlen(json),"slot",j->key,sizeof(j->key));
         return NULL;
     }
@@ -164,10 +173,10 @@ int main(int argc, char **argv) {
     CHECK(!upload("keep_both",key));CHECK(strcmp(key,"local/safe"));verify(key,"new bytes");verify("local/safe","old bytes");
     CHECK(!payload_mgr_usb_move(usb,"keep_both",1,json,sizeof(json)));CHECK(!access(usb,F_OK));
     CHECK(!payload_mgr_usb_move(usb,"keep_both",0,json,sizeof(json)));CHECK(access(usb,F_OK));
-    seed_repo();CHECK(sources_repo_install(NULL,"fixture","new",NULL,json,sizeof(json))!=0);verify_repo("old bytes");
-    CHECK(!sources_repo_install(NULL,"fixture",NULL,NULL,json,sizeof(json)));verify_repo("new bytes");
-    seed_repo();CHECK(!sources_repo_install(NULL,"fixture","keep_both",NULL,json,sizeof(json)));verify_repo("old bytes");
-    CHECK(!sources_repo_install(NULL,"fixture",NULL,NULL,json,sizeof(json)));verify_repo("new bytes");
+    seed_repo();CHECK(sources_repo_install(NULL,"fixture","new",NULL,0,json,sizeof(json))!=0);verify_repo("old bytes");
+    CHECK(!sources_repo_install(NULL,"fixture",NULL,NULL,0,json,sizeof(json)));verify_repo("new bytes");
+    seed_repo();CHECK(!sources_repo_install(NULL,"fixture","keep_both",NULL,0,json,sizeof(json)));verify_repo("old bytes");
+    CHECK(!sources_repo_install(NULL,"fixture",NULL,NULL,0,json,sizeof(json)));verify_repo("new bytes");
     /* A cross-source replacement must not retire/remap the old source until
      * publication succeeds. Configuration atomicity is tested separately. */
     SlotMeta other={0};char other_key[128],other_dir[640];
@@ -176,9 +185,9 @@ int main(int argc, char **argv) {
     CHECK(!slot_repo_key("fixture",other.source_url,other_key,sizeof(other_key)));
     write_bytes(input,"old bytes");CHECK(!slot_commit_file(other_key,input,"replace",&other,0,key,sizeof(key)));
     seed_repo();autoload_updates=0;fail_op="rename";fail_at=3;
-    CHECK(sources_repo_install(NULL,"fixture","replace",other_key,json,sizeof(json))!=0);reset_fault();
+    CHECK(sources_repo_install(NULL,"fixture","replace",other_key,0,json,sizeof(json))!=0);reset_fault();
     CHECK(autoload_updates==0);verify_repo("old bytes");verify(other_key,"old bytes");
-    CHECK(!sources_repo_install(NULL,"fixture","replace",other_key,json,sizeof(json)));verify_repo("new bytes");
+    CHECK(!sources_repo_install(NULL,"fixture","replace",other_key,0,json,sizeof(json)));verify_repo("new bytes");
     snprintf(other_dir,sizeof(other_dir),"%s/%s",PAYLOADS_STORAGE_DIR,other_key);CHECK(access(other_dir,F_OK));
     CHECK(autoload_updates>0);
     /* Changing the filename must publish matching metadata and bytes together. */
@@ -234,6 +243,52 @@ int main(int argc, char **argv) {
         int status;CHECK(waitpid(pid,&status,0)==pid);CHECK(WIFEXITED(status));CHECK(WEXITSTATUS(status)==(76+phase));
         CHECK(!slot_storage_recover());CHECK(!slot_storage_recover());verify("local/safe",phase==2?"new bytes":"old bytes");
     }
+    /* A catalog install can be undone like an update: the replaced build stays
+     * behind .previous, also when the commit is interrupted. */
+    {
+        char repo_key[128],other_slot[128];SlotMeta previous,restored,other_meta={0};
+        CHECK(!slot_repo_key("fixture",REPOSITORY_SOURCE_URL,repo_key,sizeof(repo_key)));
+        seed_repo();guard_calls=0;
+        CHECK(!operate(2,key));verify_repo("new bytes");verify_previous(repo_key,"old bytes",REPOSITORY_SOURCE_URL);
+        CHECK(guard_calls==1);CHECK(!strcmp(guard_slot,repo_key));CHECK(!strcmp(guard_version,"2"));CHECK(!gate_first_install);
+        /* Identical bytes: nothing to undo or to prove, the older build stays. */
+        CHECK(!operate(2,key));verify_repo("new bytes");verify_previous(repo_key,"old bytes",REPOSITORY_SOURCE_URL);CHECK(guard_calls==1);
+        CHECK(!slot_restore_previous(repo_key,&restored));verify_repo("old bytes");verify_previous(repo_key,"new bytes",REPOSITORY_SOURCE_URL);
+        CHECK(!slot_restore_previous(repo_key,&restored));verify_repo("new bytes");
+        /* A first install has no previous version, nor does reinstalling it. */
+        CHECK(!slot_delete(repo_key));
+        for(int i=0;i<2;i++){CHECK(!operate(2,key));CHECK(gate_first_install==!i);verify_repo("new bytes");CHECK(slot_previous_version(repo_key,&previous));}
+        CHECK(guard_calls==1);
+        /* Taking over from another source keeps that source's build. */
+        CHECK(!slot_delete(repo_key));
+        other_meta.schema=2;strcpy(other_meta.kind,"repo");strcpy(other_meta.filename,"safe.elf");strcpy(other_meta.id,"fixture");
+        strcpy(other_meta.source_url,"https://fixture.invalid/other");
+        CHECK(!slot_repo_key("fixture",other_meta.source_url,other_slot,sizeof(other_slot)));
+        write_bytes(input,"other bytes");CHECK(!slot_commit_file(other_slot,input,"replace",&other_meta,0,key,sizeof(key)));
+        CHECK(!sources_repo_install(NULL,"fixture","replace",other_slot,0,json,sizeof(json)));verify_repo("new bytes");
+        CHECK(!gate_first_install);CHECK(guard_calls==2);CHECK(!strcmp(guard_slot,repo_key));
+        verify_previous(repo_key,"other bytes",other_meta.source_url);
+        CHECK(!slot_restore_previous(repo_key,&restored));verify_repo("other bytes");CHECK(!strcmp(restored.source_url,other_meta.source_url));
+        for(int phase=1;phase<=4;phase++) {
+            seed_repo();pid_t pid=fork();CHECK(pid>=0);
+            if(!pid){crash_phase=phase;operate(2,key);_exit(99);}
+            int status;CHECK(waitpid(pid,&status,0)==pid);CHECK(WIFEXITED(status));CHECK(WEXITSTATUS(status)==(76+phase));
+            CHECK(!slot_storage_recover());verify_repo(phase==2?"new bytes":"old bytes");
+            if(phase==2){CHECK(!slot_restore_previous(repo_key,&restored));verify_repo("old bytes");}
+        }
+    }
+    /* Uploads and USB imports: a replaced build can be undone and is on trial. */
+    for(int which=0;which<2;which++) {
+        SlotMeta previous;
+        seed();guard_calls=0;
+        CHECK(!operate(which,key));CHECK(guard_calls==1);CHECK(!strcmp(guard_slot,"local/safe"));CHECK(!guard_version[0]);
+        CHECK(!slot_previous_version("local/safe",&previous));
+        write_bytes(input,"new bytes");write_bytes(usb,"new bytes");
+        CHECK(!operate(which,key));CHECK(guard_calls==1); /* the same bytes */
+        write_bytes(input,"old bytes");CHECK(!upload("keep_both",key));CHECK(guard_calls==1);
+    }
+    /* What a catalog delivers must look like a payload, checksum or not. */
+    seed();seed_repo();stub_sane=0;CHECK(operate(2,key));verify_repo("old bytes");stub_sane=1;
     char abandoned[768],unrelated[768];
     snprintf(abandoned,sizeof(abandoned),"%s/.upload-ABCDEF",PAYLOADS_STORAGE_DIR);write_bytes(abandoned,"orphan");
     snprintf(unrelated,sizeof(unrelated),"%s/.upload-keep",PAYLOADS_STORAGE_DIR);write_bytes(unrelated,"retain");
@@ -243,6 +298,25 @@ int main(int argc, char **argv) {
     CHECK(slot_storage_recover()!=0);CHECK(!access(unrelated,F_OK));
     write_bytes(input,"new bytes");CHECK(upload("replace",key)!=0);
     CHECK(!unlink(unrelated));CHECK(!rmdir(abandoned));CHECK(!slot_storage_recover());verify("local/safe","old bytes");
+    /* One unreadable slot must not hide every other payload or block installs
+     * (issues #151, #168): listing, filename lookup and repo install skip it. */
+    {
+        char broken_dir[640],broken_elf[700],*list=malloc(1<<20);SlotMeta *slots=NULL;size_t count=0;
+        CHECK(list);
+        snprintf(broken_dir,sizeof(broken_dir),"%s/repo/broken@00000000",PAYLOADS_STORAGE_DIR);CHECK(!mkdir(broken_dir,0700));
+        snprintf(broken_elf,sizeof(broken_elf),"%s/broken.elf",broken_dir);write_bytes(broken_elf,"broken bytes");
+        snprintf(unreadable_path,sizeof(unreadable_path),"%s/meta.json",broken_dir);write_bytes(unreadable_path,"{}");
+        CHECK(!slot_list_all(&slots,&count));CHECK(count>0);
+        int saw_safe=0;
+        for(size_t i=0;i<count;i++){CHECK(!strstr(slots[i].slot_key,"broken"));saw_safe|=!strcmp(slots[i].slot_key,"local/safe");}
+        CHECK(saw_safe);slot_free_all(slots);
+        size_t len=payload_mgr_list_json(list,1<<20);
+        CHECK(len>0);CHECK(strstr(list,"\"local/safe\""));CHECK(!strstr(list,"broken@00000000"));
+        char resolved[640];CHECK(!slot_resolve("safe.elf",resolved,sizeof(resolved)));
+        CHECK(!sources_repo_install(NULL,"fixture",NULL,NULL,0,json,sizeof(json)));CHECK(strstr(json,"\"ok\":true"));
+        unreadable_path[0]=0;free(list);
+        CHECK(!unlink(broken_elf));snprintf(unrelated,sizeof(unrelated),"%s/meta.json",broken_dir);CHECK(!unlink(unrelated));CHECK(!rmdir(broken_dir));
+    }
     printf("Storage tests: %d checks, %d rejected I/O operations; concurrent keys and interrupted commits passed\n",checks,failures);
     return 0;
 #endif

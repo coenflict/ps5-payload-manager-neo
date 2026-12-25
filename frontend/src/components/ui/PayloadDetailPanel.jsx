@@ -1,31 +1,22 @@
 import React, { useState, useEffect, useRef } from 'react';
-import {
-  CloudDownload,
-  Loader2,
-  ArrowLeft,
-  ArrowUpCircle,
-  CheckCircle2,
-  CircleUser,
-  ExternalLink,
-  FileText,
-  Trash2,
-  Globe,
-} from 'lucide-react';
+import { ArrowLeft, ArrowUpCircle, CloudDownload, ExternalLink, Loader2, Play, Trash2 } from 'lucide-react';
 import { parseMarkdown } from '../../utils/markdown';
+import { cn } from '../../utils/helpers';
 import { isGitHubUrl } from '../../utils/payloadStatus';
 import { useTranslation } from 'react-i18next';
 import PayloadIcon from './PayloadIcon';
 import Modal from './Modal';
 import ReleaseDetails from './ReleaseDetails';
+import Button, { IconButton } from './Button';
+import Status, { Chip } from './Status';
+import { firmwareMismatch } from '../../utils/catalog';
+import { formatFirmwareRange } from '../../utils/firmware';
 
-const GithubIcon = ({ className = "w-4 h-4" }) => (
-  <svg className={className} viewBox="0 0 24 24" fill="currentColor">
-    <path
-      fillRule="evenodd"
-      clipRule="evenodd"
-      d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"
-    />
-  </svg>
+const Fact = ({ label, children }) => (
+  <div className="py-3 border-t border-line first:border-t-0 first:pt-0">
+    <dt className="text-sm text-faint">{label}</dt>
+    <dd className="text-lg leading-snug text-fg break-words">{children}</dd>
+  </div>
 );
 
 const getRepoUrl = (p) => {
@@ -75,18 +66,19 @@ const PayloadDetailPanel = ({
   onClose,
   onInstall,
   onDelete,
+  onLaunch,
   statusInfo,
   isInstalled,
   isUpdate,
   isInstalling = false,
   srcUrl,
   srcId,
+  firmware = '',
   externalLinkUrl: propExternalLinkUrl,
   setExternalLinkUrl: propSetExternalLinkUrl,
 }) => {
   const { t } = useTranslation();
   const [detailsHtml, setDetailsHtml] = useState(null);
-  const [detailsError, setDetailsError] = useState(false);
   const [loading, setLoading] = useState(false);
   const [localLinkUrl, setLocalLinkUrl] = useState(null);
   const detailsRef = useRef(null);
@@ -119,7 +111,6 @@ const PayloadDetailPanel = ({
     let cancelled = false;
     const fetchDetails = async () => {
       setDetailsHtml(null);
-      setDetailsError(false);
       setLoading(true);
       let foundText = null;
 
@@ -140,12 +131,7 @@ const PayloadDetailPanel = ({
 
       if (cancelled) return;
 
-      if (foundText) {
-        const cleanHtml = parseMarkdown(foundText);
-        setDetailsHtml(cleanHtml);
-      } else {
-        setDetailsError(true);
-      }
+      if (foundText) setDetailsHtml(parseMarkdown(foundText));
       setLoading(false);
     };
 
@@ -157,279 +143,122 @@ const PayloadDetailPanel = ({
 
   if (!payload) return null;
 
+  const buttonAction = statusInfo ? statusInfo.buttonAction : (isUpdate ? 'update' : (isInstalled ? 'reinstall' : 'install'));
+  const mismatch = firmwareMismatch(payload, firmware, t);
+  const range = formatFirmwareRange(payload.fw_min, payload.fw_max, t);
+  const installedVersion = statusInfo?.installedSlot?.version;
+  const repoLabel = repoUrl && repoUrl.replace(isGitHubUrl(repoUrl) ? /^https?:\/\/(?:www\.)?github\.com\//i : /^https?:\/\/(?:www\.)?/i, '').replace(/\/$/, '');
+  const openRepo = (e) => {
+    e.preventDefault();
+    setLinkModalUrl(repoUrl);
+  };
+
+  const action = isInstalling ? (
+    <Button look="primary" busy className="w-full">
+      {buttonAction === 'update' || isUpdate ? t("payload_detail.updating", "Updating...") : t("payload_detail.installing", "Installing...")}
+    </Button>
+  ) : buttonAction === 'update' || buttonAction === 'install' ? (
+    <Button look={mismatch ? 'secondary' : 'primary'} icon={buttonAction === 'update' ? ArrowUpCircle : CloudDownload} className="w-full"
+      onClick={() => onInstall(payload, srcId, srcUrl, statusInfo)}>
+      {mismatch ? t("payload_detail.install_anyway", "Install anyway")
+        : buttonAction === 'update' ? t("payload_detail.update", "Update") : t("payload_detail.install", "Install")}
+    </Button>
+  ) : null;
+
   return (
-    <div className="flex flex-col w-full min-h-full min-w-0 max-w-full animate-in fade-in duration-300 pb-16">
-      {/* Back button */}
-      <div className="flex items-center justify-between mb-6">
-        <button
-          type="button"
-          onClick={onClose}
-          className="flex items-center space-x-2.5 text-zinc-400 hover:text-white transition-colors bg-white/5 hover:bg-white/10 px-4 py-2 rounded-xl border border-white/5 hover:border-white/10"
-        >
-          <ArrowLeft className="w-5 h-5" />
-          <span className="font-bold text-sm uppercase tracking-wider">
-            {t("storage_hub.back_to_repository", "Back to Repository")}
-          </span>
-        </button>
-      </div>
-
-      {/* Hero Header Card */}
-      <div className="glass-card p-6 md:p-8 rounded-3xl border border-white/10 flex flex-col md:flex-row items-start gap-6 relative min-w-0 max-w-full overflow-hidden">
-        {/* Left: Big Icon */}
-        <div className="shrink-0 self-start">
-          <PayloadIcon
-            icon={payload.icon}
-            name={payload.filename}
-            className="w-20 h-20 sm:w-24 sm:h-24 md:w-28 md:h-28 text-3xl sm:text-4xl shadow-2xl"
-          />
+    <div className="w-full min-w-0 max-w-full pb-10">
+      <header className="flex items-start mb-8">
+        <IconButton icon={ArrowLeft} label={t("storage_hub.back_to_repository", "Back to the catalog")} onClick={onClose} className="mr-4" />
+        <PayloadIcon icon={payload.icon} name={payload.filename} className="hidden sm:flex w-24 h-24 mr-6" />
+        <div className="min-w-0 flex-1">
+          <h1 className="text-4xl md:text-5xl leading-none text-fg pt-1 break-words">{payload.name || payload.filename}</h1>
+          <div className="flex flex-wrap items-center -mx-1.5 mt-2">
+            {(installedVersion || payload.version) && <Chip className="m-1.5">{installedVersion || payload.version}</Chip>}
+            {payload.category && <Chip className="m-1.5">{t(`category.${payload.category}`, payload.category)}</Chip>}
+            {isInstalled && <Status tone="ok" className="m-1.5">{t("payload_detail.installed", "Installed")}</Status>}
+            {isUpdate && !isInstalled && <Status tone="held" className="m-1.5">{t("storage_hub.update_badge", "Update")}</Status>}
+          </div>
+          {payload.description && <p className="mt-2 text-lg md:text-xl leading-snug text-dim max-w-[65ch]">{payload.description}</p>}
         </div>
+      </header>
 
-        {/* Center: Details & Metadata */}
-        <div className="flex-1 min-w-0 flex flex-col justify-start gap-3 w-full">
-          {/* Title + Version pill */}
-          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
-            <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-white tracking-tight break-words">
-              {payload.name || payload.filename}
-            </h1>
-            {payload.version && (
-              <span className="px-2.5 py-1 rounded-lg bg-ps-blue/15 text-ps-blue border border-ps-blue/30 font-extrabold text-xs sm:text-sm tracking-wider uppercase shrink-0">
-                {String(payload.version).startsWith('v') ? payload.version : `v${payload.version}`}
-              </span>
-            )}
-            {isInstalled && (
-              <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-extrabold text-xs sm:text-sm tracking-wider uppercase inline-flex items-center gap-1.5 shrink-0">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>{t("payload_detail.installed", "Installed")}</span>
-              </span>
-            )}
-            {isUpdate && !isInstalled && (
-              <span className="px-2.5 py-1 rounded-lg bg-ps-blue/20 text-ps-blue border border-ps-blue/40 font-extrabold text-xs sm:text-sm tracking-wider uppercase inline-flex items-center gap-1.5 shrink-0">
-                <ArrowUpCircle className="w-3.5 h-3.5" />
-                <span>{t("storage_hub.update_badge", "Update")}</span>
-              </span>
-            )}
-            {payload.category && (
-              <span className="px-2.5 py-1 rounded-lg bg-white/5 text-zinc-400 border border-white/10 font-bold text-xs uppercase tracking-wider shrink-0">
-                {t(`category.${payload.category}`, payload.category)}
-              </span>
-            )}
-          </div>
-
+      <div className="lg:flex lg:items-start">
+        {/* What you can do with it, and the facts that decide it */}
+        <aside className="panel p-5 md:p-6 mb-8 lg:mb-0 lg:order-2 lg:ml-8 lg:w-[22rem] shrink-0 min-w-0">
+          {mismatch && <Status tone="held" className="mb-4 leading-snug">{mismatch}</Status>}
           {statusInfo?.restartRequired && (
-            <p className="text-sm text-emerald-400">
-              {t("app.toasts.self_update_downloaded", "Update downloaded — applies on next start")}
-            </p>
-          )}
-
-          {/* Author & Repository Metadata */}
-          <div className="flex flex-wrap items-center gap-y-2 gap-x-4 text-xs sm:text-sm text-zinc-400">
-            {payload.author && (
-              <div className="flex items-center gap-1.5 shrink-0">
-                <CircleUser className="w-4 h-4 text-zinc-400 shrink-0" />
-                <span>
-                  {t("storage_hub.by_author", "by {{author}}", { author: payload.author })}
-                </span>
-              </div>
-            )}
-            {repoUrl && (() => {
-              const isGithub = isGitHubUrl(repoUrl);
-              const displayRepo = isGithub
-                ? repoUrl.replace(/^https?:\/\/(?:www\.)?github\.com\//i, '').replace(/\/$/, '')
-                : repoUrl.replace(/^https?:\/\/(?:www\.)?/i, '').replace(/\/$/, '');
-              return (
-                <a
-                  href={repoUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    setLinkModalUrl(repoUrl);
-                  }}
-                  className="flex items-center gap-1.5 text-ps-blue hover:text-white transition-colors underline-offset-2 hover:underline shrink-0 max-w-full"
-                  title={repoUrl}
-                >
-                  {isGithub ? (
-                    <GithubIcon className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <Globe className="w-4 h-4 shrink-0" />
-                  )}
-                  <span className="truncate max-w-[240px] sm:max-w-[320px]">
-                    {displayRepo}
-                  </span>
-                  <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-70" />
-                </a>
-              );
-            })()}
-            {payload.filename && (
-              <span className="font-mono text-zinc-500 text-xs truncate max-w-[220px]" title={payload.filename}>
-                {payload.filename}
-              </span>
-            )}
-          </div>
-
-          {/* Short description */}
-          {payload.description && (
-            <p className="text-sm sm:text-base text-zinc-300 leading-relaxed max-w-3xl pt-1">
-              {payload.description}
-            </p>
+            <p className="mb-4 text-base text-fg">{t("app.toasts.self_update_downloaded", "Update downloaded. It is applied at the next start.")}</p>
           )}
           {statusInfo?.alsoInstalledFrom && (
-            <p className="text-xs sm:text-sm text-amber-400/90 font-medium pt-1">
-              {t("storage_hub.also_installed_hint", "Also installed from {{source}}", { source: statusInfo.alsoInstalledFrom })}
-            </p>
+            <p className="mb-4 text-base text-held">{t("storage_hub.also_installed_hint", "Also installed from {{source}}", { source: statusInfo.alsoInstalledFrom })}</p>
           )}
-        </div>
-
-        {/* Action Button: Compact, nicely proportioned */}
-        <div className="shrink-0 w-full sm:w-auto md:self-start pt-1 flex flex-col gap-2">
-          {(() => {
-            const buttonAction = statusInfo ? statusInfo.buttonAction : (isUpdate ? 'update' : (isInstalled ? 'reinstall' : 'install'));
-
-            if (isInstalling) {
-              const label = (buttonAction === 'update' || isUpdate)
-                ? t("payload_detail.updating", "Updating...")
-                : t("payload_detail.installing", "Installing...");
-              return (
-                <button
-                  type="button"
-                  disabled
-                  className="w-full sm:w-auto inline-flex items-center justify-center space-x-2.5 px-7 py-3.5 rounded-2xl font-extrabold text-base transition-all bg-ps-blue/60 text-white cursor-not-allowed opacity-90 shadow-lg"
-                >
-                  <Loader2 className="w-5 h-5 shrink-0 animate-spin" />
-                  <span>{label}</span>
-                </button>
-              );
-            }
-
-            if (buttonAction === 'update') {
-              return (
-                <button
-                  type="button"
-                  onClick={() => onInstall(payload, srcId, srcUrl, statusInfo)}
-                  className="w-full sm:w-auto inline-flex items-center justify-center space-x-2.5 px-7 py-3.5 rounded-2xl font-extrabold text-base transition-all active:scale-95 shadow-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-950/40"
-                >
-                  <ArrowUpCircle className="w-5 h-5 shrink-0" />
-                  <span>{t("payload_detail.update", "Update")}</span>
-                </button>
-              );
-            }
-
-            if (buttonAction === 'reinstall') {
-              return null;
-            }
-
-            if (buttonAction === 'install') {
-              return (
-                <button
-                  type="button"
-                  onClick={() => onInstall(payload, srcId, srcUrl, statusInfo)}
-                  className="w-full sm:w-auto inline-flex items-center justify-center space-x-2.5 px-7 py-3.5 rounded-2xl font-extrabold text-base transition-all active:scale-95 shadow-lg bg-ps-blue hover:bg-ps-blue/80 text-white shadow-ps-blue/20"
-                >
-                  <CloudDownload className="w-5 h-5 shrink-0" />
-                  <span>{t("payload_detail.install", "Install")}</span>
-                </button>
-              );
-            }
-
-            if (canRemove) return null;
-
-            // The manager itself has no removable payload slot.
-            return (
-              <div className="w-full sm:w-auto inline-flex items-center justify-center space-x-2.5 px-7 py-3.5 rounded-2xl font-extrabold text-base bg-white/5 text-zinc-400 border border-white/10">
-                <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-400" />
-                <span>{t("payload_detail.installed", "Installed")}</span>
-              </div>
-            );
-          })()}
+          {action}
+          {installedSlot && onLaunch && (
+            <Button look={action ? 'secondary' : 'primary'} icon={Play} disabled={isInstalling} className={cn('w-full', action && 'mt-3')} onClick={() => onLaunch(installedSlot)}>
+              {t("payload_detail.launch", "Launch")}
+            </Button>
+          )}
+          <dl className={cn((action || installedSlot) && 'mt-6')}>
+            {installedVersion && payload.version && installedVersion !== payload.version && <Fact label={t("payload_detail.catalog_version", "Version in the catalog")}>{payload.version}</Fact>}
+            <Fact label={t("app.nav.firmware", "Firmware")}>
+              {range || t("payload_detail.firmware_unknown", "Not stated")}
+              {payload.fw === 'ok' && firmware && <span className="block text-base text-dim">{t("payload_detail.firmware_ok", "Includes this console ({{firmware}})", { firmware })}</span>}
+            </Fact>
+            {payload.author && <Fact label={t("payload_detail.author", "Made by")}>{payload.author}</Fact>}
+            {repoUrl && (
+              <Fact label={t("payload_detail.project", "Project page")}>
+                <a href={repoUrl} target="_blank" rel="noopener noreferrer" onClick={openRepo} title={repoUrl}
+                  className="inline-flex items-center max-w-full min-h-[2.5rem] text-light underline underline-offset-4">
+                  <span className="min-w-0 break-words">{repoLabel}</span>
+                  <ExternalLink className="w-5 h-5 ml-2 shrink-0" />
+                </a>
+              </Fact>
+            )}
+            {payload.filename && <Fact label={t("payload_detail.file", "File")}><span className="text-base break-all">{payload.filename}</span></Fact>}
+          </dl>
           {canRemove && (
-            <button type="button" disabled={isInstalling}
-              onClick={() => onDelete(installedSlot, payload.name || payload.filename)}
-              className="w-full sm:w-auto inline-flex items-center justify-center space-x-2.5 px-7 py-3.5 rounded-2xl font-extrabold text-base transition-colors bg-red-600/10 hover:bg-red-600 text-red-400 hover:text-white border border-red-500/30 disabled:opacity-50 disabled:pointer-events-none">
-              <Trash2 className="w-5 h-5 shrink-0" />
-              <span>{t("app.dashboard.removePayload", "Remove Payload")}</span>
-            </button>
+            <Button look="danger" icon={Trash2} disabled={isInstalling} className="w-full mt-5"
+              onClick={() => onDelete(installedSlot, payload.name || payload.filename)}>
+              {t("app.dashboard.removePayload", "Remove payload")}
+            </Button>
           )}
+        </aside>
+
+        <div className="min-w-0 flex-1">
+          <ReleaseDetails
+            key={JSON.stringify([srcUrl, payload.id, payload.filename, payload.version, payload.source_direct, payload.url, payload.source, payload.repository, payload.repo_url])}
+            payload={payload} onMarkdownClick={handleMarkdownClick}
+          />
+
+          <section className="panel px-5 py-6 md:px-6 min-w-0 max-w-full overflow-hidden">
+            <h3 className="text-2xl leading-tight text-fg mb-5">{t("payload_detail.readme_title", "README")}</h3>
+            {loading ? (
+              <p className="flex items-center text-base text-dim" role="status">
+                <Loader2 className="w-5 h-5 mr-3 animate-spin" />
+                {t("payload_detail.loading_details", "Loading README...")}
+              </p>
+            ) : detailsHtml ? (
+              <div
+                ref={detailsRef}
+                className="markdown-body min-w-0 !max-w-[75ch]"
+                onClick={handleMarkdownClick}
+                dangerouslySetInnerHTML={{ __html: detailsHtml }}
+              />
+            ) : (
+              <p className="text-base text-dim">{t("payload_detail.no_readme", "No README available for this payload.")}</p>
+            )}
+          </section>
         </div>
-      </div>
-
-      <ReleaseDetails
-        key={JSON.stringify([srcUrl, payload.id, payload.filename, payload.version, payload.source_direct, payload.url, payload.source, payload.repository, payload.repo_url])}
-        payload={payload} onMarkdownClick={handleMarkdownClick}
-      />
-
-      {/* Full Description / README Section */}
-      <div className="mt-8 space-y-4 min-w-0 max-w-full">
-        <div className="flex items-center justify-between border-b border-white/10 pb-3">
-          <h3 className="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
-            <FileText className="w-5 h-5 text-ps-blue" />
-            <span>{t("payload_detail.readme_title", "README")}</span>
-          </h3>
-          {repoUrl && (
-            <a
-              href={repoUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => {
-                e.preventDefault();
-                setLinkModalUrl(repoUrl);
-              }}
-              className="text-xs text-zinc-400 hover:text-ps-blue flex items-center gap-1.5 transition-colors"
-            >
-              <span>
-                {isGitHubUrl(repoUrl)
-                  ? t("payload_detail.view_on_github", "View on GitHub")
-                  : t("payload_detail.view_source", "View Source")}
-              </span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-          )}
-        </div>
-
-        {loading ? (
-          <div className="py-16 glass-panel rounded-2xl border border-white/5 flex flex-col items-center justify-center space-y-3">
-            <Loader2 className="w-8 h-8 text-ps-blue animate-spin" />
-            <p className="text-zinc-400 text-sm">
-              {t("payload_detail.loading_details", "Loading README...")}
-            </p>
-          </div>
-        ) : detailsHtml ? (
-          <div className="glass-panel p-6 sm:p-8 rounded-3xl border border-white/5 bg-black/20 min-w-0 max-w-full overflow-hidden">
-            <div
-              ref={detailsRef}
-              className="markdown-body min-w-0 max-w-full"
-              onClick={handleMarkdownClick}
-              dangerouslySetInnerHTML={{ __html: detailsHtml }}
-            />
-          </div>
-        ) : detailsError ? (
-          <div className="py-12 glass-panel rounded-2xl border border-white/5 text-center text-zinc-500">
-            <p className="text-sm">
-              {t("payload_detail.no_readme", "No README available for this payload.")}
-            </p>
-          </div>
-        ) : (
-          <div className="py-12 glass-panel rounded-2xl border border-white/5 text-center text-zinc-500">
-            <p className="text-sm">
-              {t("payload_detail.no_readme", "No README available for this payload.")}
-            </p>
-          </div>
-        )}
       </div>
 
       {/* External Link Confirmation Modal */}
       <Modal
         show={Boolean(linkModalUrl)}
-        title={t("payload_detail.external_link_title", "Open External Link")}
+        title={t("payload_detail.external_link_title", "Open external link")}
         onClose={() => setLinkModalUrl(null)}
         footer={
-          <div className="flex flex-col sm:flex-row w-full gap-3">
-            <button
-              type="button"
-              onClick={() => setLinkModalUrl(null)}
-              className="flex-1 py-3 px-4 rounded-xl bg-white/5 hover:bg-white/10 text-white font-bold uppercase text-sm transition-all"
-            >
-              {t("app.buttons.cancel", "Cancel")}
-            </button>
+          <>
+            <Button onClick={() => setLinkModalUrl(null)}>{t("app.buttons.cancel", "Cancel")}</Button>
             <a
               href={linkModalUrl || '#'}
               target="_blank"
@@ -439,21 +268,15 @@ const PayloadDetailPanel = ({
                   setLinkModalUrl(null);
                 }, 100);
               }}
-              className="flex-1 inline-flex items-center justify-center py-3 px-4 rounded-xl bg-ps-blue hover:bg-ps-blue/80 text-white font-black uppercase text-sm transition-all shadow-lg"
+              className="plate inline-flex items-center justify-center min-h-[3rem] px-5 border rounded-control font-display font-bold text-lg bg-signal border-signal text-white"
             >
-              {t("payload_detail.open_link", "Open Link")}
+              {t("payload_detail.open_link", "Open link")}
             </a>
-          </div>
+          </>
         }
       >
-        <div className="space-y-4">
-          <p>
-            {t("payload_detail.external_link_confirm", "Are you sure you want to open this external link?")}
-          </p>
-          <div className="p-3 bg-black/40 rounded-xl border border-white/5 font-mono text-xs text-zinc-400 break-all select-all">
-            {linkModalUrl}
-          </div>
-        </div>
+        <p>{t("payload_detail.external_link_confirm", "Are you sure you want to open this external link?")}</p>
+        <p className="mt-4 p-3 rounded-control bg-fill text-base text-fg break-all select-all">{linkModalUrl}</p>
       </Modal>
     </div>
   );

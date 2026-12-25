@@ -29,6 +29,8 @@
 #include "slot.h"
 #include "json_helpers.h"
 #include "updater.h"
+#include "github_install.h"
+#include "payload_api.h"
 
 #include "assets_index_html.h"
 #include "assets_cache_appcache.h"
@@ -59,14 +61,30 @@ static enum MHD_Result add_response_header(struct MHD_Response *resp,
     return resp ? MHD_add_response_header(resp, name, value) : MHD_NO;
 }
 
+/* Payload API endpoints under PAYLOAD_API_PREFIX. Reads are GET, actions POST. */
+static const struct { const char *name; int post; } api_routes[] = {
+    {"info", 0}, {"status", 0}, {"update", 1}, {"launch", 1},
+};
+enum { API_INFO, API_STATUS, API_UPDATE, API_LAUNCH, API_UNKNOWN = -1, NOT_API = -2 };
+static int api_route(const char *url) {
+    size_t n = strlen(PAYLOAD_API_PREFIX);
+    if (strncmp(url, PAYLOAD_API_PREFIX, n)) return NOT_API;
+    for (size_t i = 0; i < sizeof(api_routes) / sizeof(api_routes[0]); i++)
+        if (!strcmp(url + n, api_routes[i].name)) return (int)i;
+    return API_UNKNOWN;
+}
+
 /* Explicit actions use POST. Automatic cache refresh on a read remains a read;
  * repository_refresh is the explicit forced-refresh action. */
 static int is_mutation_route(const char *url) {
+    int api = api_route(url);
+    if (api != NOT_API) return api >= 0 && api_routes[api].post;
     const char *routes[] = { ROUTE_UPLOAD, ROUTE_DELETE, ROUTE_SHUTDOWN,
         ROUTE_SET_CONFIG, ROUTE_ABORT, ROUTE_AUTOLOAD_CLEAR, ROUTE_REPO_REFRESH,
         ROUTE_REPO_INSTALL, ROUTE_SOURCES_SET, ROUTE_SOURCES_ADD,
         ROUTE_SOURCES_REMOVE, ROUTE_REPO_CACHE_CLEAR, ROUTE_USB_MOVE_PERFORM, ROUTE_PROCESS_KILL,
-        ROUTE_UPDATES_CHECK, ROUTE_UPDATES_APPLY, ROUTE_UPDATES_ROLLBACK, ROUTE_UPDATES_SETTINGS };
+        ROUTE_UPDATES_CHECK, ROUTE_UPDATES_APPLY, ROUTE_UPDATES_ROLLBACK, ROUTE_UPDATES_SETTINGS,
+        ROUTE_GITHUB_INSTALL };
     for (size_t i = 0; i < sizeof(routes)/sizeof(routes[0]); i++)
         if (!strcmp(url, routes[i])) return 1;
     return !strncmp(url, ROUTE_LOAD_PAYLOAD, strlen(ROUTE_LOAD_PAYLOAD));
@@ -153,6 +171,49 @@ static enum MHD_Result send_serialization_error(struct MHD_Connection *conn, cha
                               "JSON serialization failed or exceeds the size limit");
 }
 
+/* Takes ownership of body. */
+static enum MHD_Result send_api_body(struct MHD_Connection *conn, unsigned int status,
+                                     char *body, const char *allow) {
+    if (!body[0]) return send_serialization_error(conn, body);
+    struct MHD_Response *resp = create_buffer_response(strlen(body), body, MHD_RESPMEM_MUST_FREE);
+    add_response_header(resp, "Content-Type", "application/json");
+    add_response_header(resp, "Cache-Control", "no-store");
+    if (allow) add_response_header(resp, "Allow", allow);
+    return send_response(conn, status, resp);
+}
+
+static enum MHD_Result send_api_error(struct MHD_Connection *conn, const char *code,
+                                      const char *message, const char *allow) {
+    char *body = malloc(1024);
+    if (!body) return send_out_of_memory(conn);
+    int status = payload_api_error(code, message, body, 1024);
+    return send_api_body(conn, (unsigned int)status, body, allow);
+}
+
+static enum MHD_Result handle_payload_api(struct MHD_Connection *conn, int route) {
+    char *body = malloc(PAYLOAD_API_RESPONSE_SIZE);
+    if (!body) return send_out_of_memory(conn);
+    body[0] = '\0';
+    const char *id = MHD_lookup_connection_value(conn, MHD_GET_ARGUMENT_KIND, "id");
+    const char *slot = MHD_lookup_connection_value(conn, MHD_GET_ARGUMENT_KIND, "slot");
+    const char *refresh = MHD_lookup_connection_value(conn, MHD_GET_ARGUMENT_KIND, "refresh");
+    PldmgrConfig cfg;
+    config_read(&cfg);
+    int status;
+    if (route == API_INFO)
+        status = payload_api_info(cfg.payload_api_enabled, body, PAYLOAD_API_RESPONSE_SIZE);
+    else if (!cfg.payload_api_enabled)
+        status = payload_api_error("api_disabled", "The payload API is turned off in Payload Manager's settings",
+                                   body, PAYLOAD_API_RESPONSE_SIZE);
+    else if (route == API_STATUS)
+        status = payload_api_status(id, refresh, body, PAYLOAD_API_RESPONSE_SIZE);
+    else if (route == API_UPDATE)
+        status = payload_api_update(id, slot, body, PAYLOAD_API_RESPONSE_SIZE);
+    else
+        status = payload_api_launch(id, slot, body, PAYLOAD_API_RESPONSE_SIZE);
+    return send_api_body(conn, (unsigned int)status, body, NULL);
+}
+
 /* Success is separate from response creation: a failed OOM response must not
  * be mistaken for a successful buffer allocation. */
 static int alloc_response_buffer_sized(char **out, size_t size) {
@@ -167,6 +228,20 @@ static int alloc_response_buffer(char **out) {
 
 static int alloc_response_buffer_small(char **out) {
     return alloc_response_buffer_sized(out, SMALL_RESPONSE_BUFFER_SIZE);
+}
+
+/* repo comes from the query (inspect) or, as JSON, from the body (install). */
+static enum MHD_Result handle_github(struct MHD_Connection *conn, const char *install) {
+    char *body;
+    if (!alloc_response_buffer_small(&body)) return send_out_of_memory(conn);
+    int rc;
+    if (install) rc = github_install_json(install, body, SMALL_RESPONSE_BUFFER_SIZE);
+    else {
+        const char *prerelease = MHD_lookup_connection_value(conn, MHD_GET_ARGUMENT_KIND, "prerelease");
+        rc = github_inspect_json(MHD_lookup_connection_value(conn, MHD_GET_ARGUMENT_KIND, "repo"),
+                                 prerelease && !strcmp(prerelease, "1"), body, SMALL_RESPONSE_BUFFER_SIZE);
+    }
+    return send_api_body(conn, rc == 0 ? MHD_HTTP_OK : MHD_HTTP_BAD_REQUEST, body, NULL);
 }
 
 static int is_safe_filename(const char *name) {
@@ -213,7 +288,7 @@ struct UploadStatus {
     char mode[32];
 };
 
-enum RequestKind { REQUEST_CONFIG, REQUEST_SOURCES, REQUEST_UPDATES, REQUEST_UPLOAD, REQUEST_ACTION };
+enum RequestKind { REQUEST_CONFIG, REQUEST_SOURCES, REQUEST_UPDATES, REQUEST_GITHUB, REQUEST_UPLOAD, REQUEST_ACTION };
 
 struct RequestContext {
     enum RequestKind kind;
@@ -430,6 +505,7 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
     (void)version;
 
     int mutation = is_mutation_route(url);
+    int api = api_route(url);
     if (!strcmp(method, "OPTIONS")) {
         const char *origin = MHD_lookup_connection_value(conn, MHD_HEADER_KIND, "Origin");
         const char *host = MHD_lookup_connection_value(conn, MHD_HEADER_KIND, "Host");
@@ -444,18 +520,29 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
         add_response_header(resp, "Access-Control-Allow-Headers", "Content-Type, X-PLDMGR-Request");
         return send_response(conn, MHD_HTTP_OK, resp);
     }
+    /* The payload API answers in its own JSON envelope (PAYLOAD_API.md). */
+    if (api == API_UNKNOWN)
+        return send_api_error(conn, "not_found", "Unknown endpoint; check /api/v1/info", NULL);
     if (strcmp(method, mutation ? "POST" : "GET")) {
+        if (api >= 0)
+            return send_api_error(conn, "method_not_allowed", mutation ? "Use POST" : "Use GET",
+                                  mutation ? "POST, OPTIONS" : "GET, OPTIONS");
         struct MHD_Response *resp = create_buffer_response(0, NULL, MHD_RESPMEM_PERSISTENT);
         add_response_header(resp, "Allow", mutation ? "POST, OPTIONS" : "GET, OPTIONS");
         return send_response(conn, MHD_HTTP_METHOD_NOT_ALLOWED, resp);
     }
     /* Reject before allocating request state, opening an upload, activating
      * browser/autoload state, consuming a body, or calling any backend action. */
-    if (mutation && !mutation_authorized(conn))
+    if (mutation && !mutation_authorized(conn)) {
+        if (api >= 0)
+            return send_api_error(conn, "forbidden",
+                                  "Send X-PLDMGR-Request: 1 from your payload's own code; requests from other sites are rejected", NULL);
         return send_request_error(conn, MHD_HTTP_FORBIDDEN, "Mutation origin or request marker rejected");
+    }
 
-    /* Set flag that we received a request (meaning browser is open) */
-    if (mutation_authorized(conn)) log_server_set_active();
+    /* Set flag that we received a request (meaning browser is open).
+     * Payload API callers are programs, not the browser UI. */
+    if (api == NOT_API && mutation_authorized(conn)) log_server_set_active();
 
     /* The completion callback owns request state on success, error, disconnect,
      * and daemon stop. Keep it alive until MHD finishes the request. */
@@ -464,6 +551,7 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
         int config = strcmp(url, ROUTE_SET_CONFIG) == 0 && strcmp(method, "POST") == 0;
         int sources = strcmp(url, ROUTE_SOURCES_SET) == 0 && strcmp(method, "POST") == 0;
         int updates = strcmp(url, ROUTE_UPDATES_SETTINGS) == 0 && strcmp(method, "POST") == 0;
+        int github = strcmp(url, ROUTE_GITHUB_INSTALL) == 0;
         if (upload || config || sources || updates || mutation) {
             struct RequestContext *request = malloc(sizeof(*request));
             if (!request) {
@@ -472,7 +560,7 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
             }
             memset(request, 0, sizeof(*request));
             request->kind = upload ? REQUEST_UPLOAD : config ? REQUEST_CONFIG : sources ? REQUEST_SOURCES :
-                            updates ? REQUEST_UPDATES : REQUEST_ACTION;
+                            updates ? REQUEST_UPDATES : github ? REQUEST_GITHUB : REQUEST_ACTION;
             *con_cls = request;
             unsigned int error;
             if (upload) {
@@ -519,6 +607,11 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
             }
             if (!post->size)
                 return finish_request_error(conn, request, MHD_HTTP_BAD_REQUEST);
+            if (request->kind == REQUEST_GITHUB) {
+                request->finished = 1;
+                pldmgr_log("[PLDMGR] Request: %s %s\n", method, url);
+                return handle_github(conn, post->data);
+            }
             int rc = request->kind == REQUEST_CONFIG ? config_handle_set_json(post->data)
                    : request->kind == REQUEST_UPDATES ? updater_settings_json(post->data)
                    : sources_save(post->data, post->size);
@@ -589,6 +682,9 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
 
     struct MHD_Response *resp = NULL;
     int http_status = MHD_HTTP_OK;
+
+    if (api >= 0)
+        return handle_payload_api(conn, api);
 
     /* ── USB routes ────────────────────────────────────────── */
     if (strcmp(url, ROUTE_USB_MOVE_CHECK) == 0) {
@@ -824,7 +920,8 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
         if (!alloc_response_buffer_small(&resp_buf))
             return send_out_of_memory(conn);
 
-        int rc = sources_repo_install(source_url, id, mode, replace_slot, resp_buf, SMALL_RESPONSE_BUFFER_SIZE);
+        const char *force = MHD_lookup_connection_value(conn, MHD_GET_ARGUMENT_KIND, "force");
+        int rc = sources_repo_install(source_url, id, mode, replace_slot, force && !strcmp(force, "1"), resp_buf, SMALL_RESPONSE_BUFFER_SIZE);
         if (!resp_buf[0]) return send_serialization_error(conn, resp_buf);
         resp = create_buffer_response(strlen(resp_buf), (void *)resp_buf, MHD_RESPMEM_MUST_FREE);
         add_response_header(resp, "Content-Type", "application/json");
@@ -839,6 +936,8 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
         resp = create_buffer_response(len, (void *)resp_buf, MHD_RESPMEM_MUST_FREE);
         add_response_header(resp, "Content-Type", "application/json");
         add_response_header(resp, "Cache-Control", "no-store");
+    } else if (strcmp(url, ROUTE_GITHUB_INSPECT) == 0) {
+        return handle_github(conn, NULL);
     } else if (strcmp(url, ROUTE_UPDATES_CHECK) == 0) {
         int rc = updater_check_now();
         const char *body = rc == 0 ? "{\"ok\":true,\"started\":true}" : rc == 1 ? "{\"ok\":true,\"started\":false}" : "{\"ok\":false}";
@@ -847,9 +946,10 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
         return send_response(conn, rc < 0 ? MHD_HTTP_INTERNAL_SERVER_ERROR : MHD_HTTP_OK, resp);
     } else if (strcmp(url, ROUTE_UPDATES_APPLY) == 0 || strcmp(url, ROUTE_UPDATES_ROLLBACK) == 0) {
         const char *slot = MHD_lookup_connection_value(conn, MHD_GET_ARGUMENT_KIND, "slot");
+        const char *force = MHD_lookup_connection_value(conn, MHD_GET_ARGUMENT_KIND, "force");
         char json_resp[1024];
         int rc = strcmp(url, ROUTE_UPDATES_APPLY) == 0
-            ? updater_apply(slot, json_resp, sizeof(json_resp))
+            ? updater_apply(slot, force && !strcmp(force, "1"), json_resp, sizeof(json_resp))
             : updater_rollback(slot, json_resp, sizeof(json_resp));
         if (!json_resp[0]) return send_request_error(conn, MHD_HTTP_INTERNAL_SERVER_ERROR, "JSON serialization failed or exceeds the size limit");
         resp = create_buffer_response(strlen(json_resp), (void *)json_resp, MHD_RESPMEM_MUST_COPY);
@@ -1078,15 +1178,17 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
                  "REPOSITORY_UPDATE\":%ld,"
                  "\"AUTO_BROWSER_OPEN\":%s,\"AUTOLOAD_DELAY\":%d,\"KILL_DISC_PLAYER_ON_STARTUP\":%s,"
                  "\"SCAN_USB_PAYLOADS\":%s,\"AUTO_INSTALL_APP\":%s,"
-                 "\"AUTOLOAD_RETURN_TO_DASHBOARD\":%s,\"SHOW_DASHBOARD_ICONS\":%s,\"MULTI_SOURCES_ENABLED\":%s,\"FAVORITES\":\"%s\",\"FAVORITES_INITIALIZED\":%s}",
+                 "\"AUTOLOAD_RETURN_TO_DASHBOARD\":%s,\"AUTOLOAD_RETURN_HOME\":%s,\"SHOW_DASHBOARD_ICONS\":%s,\"MULTI_SOURCES_ENABLED\":%s,\"PAYLOAD_API_ENABLED\":%s,\"FAVORITES\":\"%s\",\"FAVORITES_INITIALIZED\":%s}",
                  cfg.autoload_enabled ? "true" : "false", list_escaped, cfg.last_repository_update,
                  cfg.auto_browser_open ? "true" : "false", cfg.autoload_delay,
                  cfg.kill_disc_player ? "true" : "false",
                  cfg.scan_usb_payloads ? "true" : "false",
                  cfg.auto_install_app ? "true" : "false",
                  cfg.autoload_return_to_dashboard ? "true" : "false",
+                 cfg.autoload_return_home ? "true" : "false",
                  cfg.show_dashboard_icons ? "true" : "false",
                  cfg.multi_sources_enabled ? "true" : "false",
+                 cfg.payload_api_enabled ? "true" : "false",
                  fav_escaped, fav_exists ? "true" : "false");
         if (!resp_buf[0]) return send_serialization_error(conn, resp_buf);
         resp = create_buffer_response(strlen(resp_buf),

@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-self-') as temp:
         # covered by run_updater_tests.py.
         '-DPLDMGR_UPDATE_REPO="itsPLK/ps5-payload-manager"']
     objects = []
-    for name in ['repository', 'sources', 'slot', 'utils', 'json_helpers', 'sha256', 'config', 'payload_mgr', 'ps5_launcher', 'channel', 'upstream']:
+    for name in ['repository', 'sources', 'slot', 'utils', 'json_helpers', 'sha256', 'config', 'payload_mgr', 'ps5_launcher', 'channel', 'upstream', 'firmware']:
         extra = []
         if name == 'repository':
             extra = ['-Ddownload_to_file=unused_download', '-Ddownload_to_file_limited=unused_limited_download',
@@ -79,7 +79,7 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-self-') as temp:
     assert run('migrate') == '0 0'
     assert equal.exists() and high.exists() and low.exists()
     listing = json.loads(run('list'))
-    assert listing['self'] == {'id': 'pldmgr', 'running_version': current, 'pending_version': '91.0.0'}
+    assert listing['self'] == {'id': 'pldmgr', 'running_version': current, 'pending_version': '91.0.0', 'firmware': '14.23'}
     assert not listing['items'] and not listing['payloads']
 
     fixture = build / 'download.elf'

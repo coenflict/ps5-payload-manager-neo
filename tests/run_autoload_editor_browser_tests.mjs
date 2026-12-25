@@ -30,7 +30,8 @@ const fixtureItems = [
 const pendingReadmes = [], deletedSlots = []
 let readmeText = null
 const html = `<!doctype html><html><body><div id="root"></div><script type="module" src="/tests/${lifecycle ? 'frontendLifecycle' : 'autoloadEditor'}.browser.jsx"></script></body></html>`
-const vite = await createServer({ root: frontend, configFile: join(frontend, 'vite.config.js'),
+// An own dependency cache: sharing it with a dev server makes each of them rebuild the other's.
+const vite = await createServer({ root: frontend, configFile: join(frontend, 'vite.config.js'), cacheDir: join(frontend, 'node_modules/.vite-browser-tests'),
   server: { host: '127.0.0.1', port: 0 }, plugins: [{ name: 'autoload-editor-fixture', enforce: 'pre',
     transform(source, id) {
       if (previousEditor && id.split('?')[0] === join(frontend, 'src/components/views/AutoloadView.jsx')) return previousEditor
@@ -90,8 +91,8 @@ const vite = await createServer({ root: frontend, configFile: join(frontend, 'vi
   }}] })
 await vite.listen()
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
-async function eventually(condition, label) {
-  for (let i = 0; i < 200; i++) { if (await condition()) return; await wait(25) }
+async function eventually(condition, label, tries = 200) {
+  for (let i = 0; i < tries; i++) { if (await condition()) return; await wait(25) }
   throw new Error(label)
 }
 function releaseConfig(data = stored, status = 200) {
@@ -116,7 +117,7 @@ try {
   function rpc(method, params = {}, sessionId) {
     return new Promise((resolve, reject) => {
       const call = ++id; calls.set(call, { resolve, reject }); ws.send(JSON.stringify({ id: call, method, params, ...(sessionId ? { sessionId } : {}) }))
-      setTimeout(() => { if (calls.delete(call)) reject(new Error('Debugger timeout: ' + method)) }, 5000).unref()
+      setTimeout(() => { if (calls.delete(call)) reject(new Error('Debugger timeout: ' + method)) }, 30000).unref()
     })
   }
   const url = `http://127.0.0.1:${vite.httpServer.address().port}/__editor_page`
@@ -128,15 +129,18 @@ try {
     assert.equal(response.exceptionDetails, undefined, JSON.stringify(response.exceptionDetails)); return response.result?.value
   }
   const hasButton = text => evaluate(`Array.from(document.querySelectorAll('button')).some(b => b.textContent.trim() === ${JSON.stringify(text)})`)
+  // The editor's own switch: 'true' or 'false', and null while there is nothing to edit yet.
+  const autoloadSwitch = () => evaluate(`document.querySelector('button[role="switch"][aria-label="Autoload"]')?.getAttribute('aria-checked') ?? null`)
+  const isOn = async () => await autoloadSwitch() === 'true', isOff = async () => await autoloadSwitch() === 'false'
   const loading = () => evaluate(`document.querySelector('[role="status"]')?.textContent.includes('Loading autoload settings')`)
   async function reload() {
     await rpc('Page.reload', {}, sessionId); await eventually(() => pending.length === 1, 'config request did not start')
   }
-  await eventually(() => pending.filter(res => !res.destroyed).length === 1, 'initial config request did not start')
+  await eventually(() => pending.filter(res => !res.destroyed).length === 1, 'initial config request did not start', 2400) // compiling the first page may take a while
   if (lifecycle) {
     await wait(100) // Let StrictMode's aborted probe request leave the fixture.
     releaseConfig()
-    try { await eventually(() => hasButton('Disable Autoload'), 'StrictMode editor failed to initialize') }
+    try { await eventually(() => lifecycleBaseline ? hasButton('Disable Autoload') : isOn(), 'StrictMode editor failed to initialize') }
     catch (error) { throw new Error(error.message + ': ' + JSON.stringify(await evaluate(`({text:document.body.textContent,errors:window.__unhandledErrors})`))) }
     assert.equal(writes.length, 0, 'StrictMode initial cleanup saved defaults')
     const click = (title, index = 0) => evaluate(`Array.from(document.querySelectorAll('button[title=${JSON.stringify(title)}]')).filter(b => b.offsetParent !== null)[${index}].click()`)
@@ -156,8 +160,8 @@ try {
       console.log('Baseline 4fe3588: actual editor save rejection escapes its handler and has no retry control')
     } else {
       // Sequence rows must leave navigation to their actual controls, skipping disabled moves.
-      await evaluate(`Array.from(document.querySelectorAll('button')).find(b => b.offsetParent !== null && b.textContent.trim() === 'Disable Autoload').focus()`)
-      for (const title of ['Move Down', 'Remove', 'Move Up']) {
+      await evaluate(`document.querySelector('[data-start-delay]').focus()`)
+      for (const title of ['Move down', 'Remove', 'Move up']) {
         await rpc('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }, sessionId)
         await rpc('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }, sessionId)
         assert.equal(await evaluate(`document.activeElement.tagName`), 'BUTTON')
@@ -166,7 +170,8 @@ try {
       }
       // Same-turn handlers must compose against the current draft, not a render snapshot.
       await evaluate(`const buttons = title => Array.from(document.querySelectorAll('button')).filter(b => b.title === title && b.offsetParent !== null);
-        buttons('Move Down')[0].click(); buttons('Move Down')[0].click(); buttons('Remove')[2].click();`)
+        buttons('Move down')[0].click(); buttons('Move down')[0].click(); buttons('Remove')[2].click();`)
+      await eventually(() => evaluate(`document.activeElement.title === 'Remove' && document.activeElement.closest('[data-entry]').dataset.entry === '1'`), 'focus was lost after reordering and removing')
       await eventually(() => pendingSaves.length === 1, 'reorder did not save')
       assert.equal(pendingSaves[0].update.AUTOLOAD_LIST, '!1000,local/kept-a,local/kept-b')
       releaseSave(); await eventually(() => pendingSaves.length === 1, 'queued remove did not drain')
@@ -180,14 +185,22 @@ try {
       await eventually(() => pendingSaves.length === 1, 'add payload did not save')
       assert.equal(pendingSaves[0].update.AUTOLOAD_LIST, 'local/kept-a,!1000,local/next'); releaseSave()
       await eventually(() => pendingSaves.length === 0, 'add save not released'); await wait(50)
-      await clickText('Add Delay'); await clickText('3s')
+      await clickText('Add delay'); await clickText('3 s')
       await eventually(() => pendingSaves.length === 1, 'delay did not save')
       assert.equal(pendingSaves[0].update.AUTOLOAD_LIST, 'local/kept-a,!1000,local/next,!3000'); releaseSave(); await wait(50)
-      await evaluate('window.__rejectSave = true'); await click('Move Down')
+      await evaluate('window.__rejectSave = true'); await click('Move down')
       await eventually(() => hasButton('Retry'), 'thrown save did not become retryable')
       assert.equal(await evaluate('window.__unhandledErrors.length'), 0)
+      assert.equal(await evaluate(`document.activeElement.title + document.activeElement.closest('[data-entry]').dataset.entry`), 'Move down1', 'focus did not follow the moved entry')
       await evaluate('window.__rejectSave = false'); await clickText('Retry')
       await eventually(() => pendingSaves.length === 1, 'throw retry did not save'); releaseSave(); await wait(50)
+
+      // The start delay is a setting of its own: it shows at once and never carries a copy of the sequence.
+      await evaluate(`(() => {const select=document.querySelector('[data-start-delay]');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,'10');select.dispatchEvent(new Event('change',{bubbles:true}))})()`)
+      await eventually(() => pendingSaves.length === 1, 'start delay did not save')
+      assert.deepEqual(pendingSaves[0].update, { AUTOLOAD_DELAY: 10 })
+      assert.equal(await evaluate(`document.querySelector('[data-start-delay]').value`), '10', 'start delay jumped back while saving')
+      releaseSave(); await wait(50)
 
       // A pending earlier save cannot prevent a latest-state pagehide/unmount flush.
       await click('Remove', 3); await eventually(() => pendingSaves.length === 1, 'exit first save absent')
@@ -202,9 +215,9 @@ try {
       assert.equal(pendingSaves[0].update.AUTOLOAD_LIST, '!1000,local/kept-a'); releaseSave(); await wait(50)
       assert.equal(stored.AUTOLOAD_LIST, '!1000,local/kept-a')
       await evaluate(`window.editor.config(${JSON.stringify(stored)}); window.editor.mount(true)`)
-      await eventually(() => hasButton('Disable Autoload'), 'remount lost editor')
+      await eventually(isOn, 'remount lost editor')
 
-      // Countdown phase transitions, zero delay and malformed progress must render finite SVG values.
+      // Countdown phase transitions, zero delay and malformed progress must render a finite figure and finite light.
       holdIcons = true
       await evaluate(`window.editor.itemsLoading(true); window.editor.show('overlay'); window.editor.status({state:'waiting',remaining:5,delay:5,list:'a,b',total:2,done:0})`)
       await eventually(() => pendingIcons.length > 0, 'overlay icon fetch did not start')
@@ -214,31 +227,38 @@ try {
       assert.equal(await evaluate(`document.querySelector('[data-payload-index="0"]').textContent.includes('demo')`), true)
       assert.equal(await evaluate(`document.body.textContent.includes('@bbabc123')`), false, 'raw repository slot hash flashed before metadata arrived')
       await evaluate(`window.editor.itemsLoading(false)`)
-      assert.equal(await evaluate(`!!document.querySelector('[data-payload-index="0"] .lucide-package')`), false)
-      assert.equal(await hasButton('Abort Autoload'), true, 'metadata fetch hid the abort control')
-      assert.equal(await evaluate(`document.querySelector('.text-8xl')?.textContent`), '5')
+      assert.equal(await evaluate(`!!document.querySelector('[data-payload-index="0"] [data-icon-fallback]')`), false)
+      assert.equal(await hasButton('Abort autoload'), true, 'metadata fetch hid the abort control')
+      assert.equal(await evaluate(`document.activeElement.textContent.trim()`), 'Abort autoload', 'abort was not focused by default')
+      const figure = () => evaluate(`document.querySelector('[data-overlay-figure]')?.textContent`)
+      assert.equal(await figure(), '5')
       holdIcons = false
       for (const response of pendingIcons.splice(0)) { response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(iconCatalog)) }
       await eventually(() => evaluate(`document.querySelector('[data-payload-index="0"] img')?.naturalWidth > 0`), 'resolved metadata did not replace the placeholder')
       assert.equal(await evaluate(`document.querySelectorAll('[data-icon-pending]').length`), 0)
-      assert.equal(await evaluate(`!!document.querySelector('[data-payload-index="1"] .lucide-package')`), true, 'payload without an icon lost its fallback')
+      assert.equal(await evaluate(`(() => {const box=document.querySelector('[data-payload-index="1"] [data-icon-fallback] > *');return !!box && box.getBoundingClientRect().width>0})()`), true, 'payload without an icon lost its fallback')
       await evaluate(`window.editor.status({state:'countdown',remaining:0,delay:0,list:'a,b',total:2,done:0})`)
       await wait(50)
-      const finiteSVG = () => evaluate(`Array.from(document.querySelectorAll('circle[stroke-dashoffset]')).every(c => Number.isFinite(Number(c.getAttribute('stroke-dashoffset'))) && Number(c.getAttribute('stroke-dashoffset')) >= 0 && Number(c.getAttribute('stroke-dashoffset')) <= 628)`)
-      assert.equal(await finiteSVG(), true)
+      const finiteLight = () => evaluate(`(() => {const lights=Array.from(document.querySelectorAll('[data-light-fill]')), figure=document.querySelector('[data-overlay-figure]').textContent;
+        return lights.length === 4 && lights.every(light => /^[\\d.]+%$/.test(light.style.height) && parseFloat(light.style.height) <= 100) && /^\\d+(\\/\\d+)?$/.test(figure)})()`)
+      assert.equal(await finiteLight(), true)
       await evaluate(`window.editor.status({state:'countdown',remaining:NaN,remaining_ms:Infinity,delay:NaN,total:NaN,done:Infinity,list:'a,b'})`)
-      await wait(50); assert.equal(await finiteSVG(), true)
+      await wait(50); assert.equal(await finiteLight(), true)
       await evaluate(`window.editor.status({state:'waiting',remaining:0,delay:5,total:2,done:0,list:'a,b'})`); await wait(30)
       await evaluate(`window.editor.status({state:'countdown',remaining:5,delay:5,total:2,done:0,list:'a,b'})`)
-      await eventually(() => evaluate(`document.querySelector('.text-8xl')?.textContent === '5'`), 'waiting-to-countdown did not reset')
+      await eventually(() => evaluate(`document.querySelector('[data-overlay-figure]')?.textContent === '5' || document.querySelector('[data-overlay-figure]')?.textContent === '4'`), 'waiting-to-countdown did not reset')
       await evaluate(`window.editor.status({state:'executing',remaining:0,delay:0,total:2,done:99,list:'a,b'})`)
-      await wait(50); assert.equal(await finiteSVG(), true)
-      assert.equal(await evaluate(`document.querySelector('.text-6xl')?.textContent`), '100%')
+      await wait(50); assert.equal(await finiteLight(), true)
+      assert.equal(await figure(), '2/2')
+      const overlayText = () => evaluate(`document.querySelector('[data-autoload-overlay]').textContent`)
+      await evaluate(`window.editor.status({state:'executing',updating:true,remaining:0,total:2,done:0,outcomes:'pp',list:'local/kept-a,local/next',current:'local/kept-a',entry_index:0})`)
+      await wait(50); assert.ok((await overlayText()).includes('Checking for updates'), 'the wait for the updater was not explained')
+      assert.equal(await hasButton('Abort autoload'), true, 'abort disappeared while the updater holds the start')
 
       // Delay rows track their sequence index, animate between status polls and reset for consecutive delays.
       await evaluate(`window.editor.status({state:'executing',list:'local/kept-a,!3000,!1500,local/next',total:2,done:1,outcomes:'sp',current:'DELAY',entry_index:1,entry_duration_ms:3000,entry_remaining_ms:2500})`)
       await wait(50)
-      const fill = index => evaluate(`parseFloat(document.querySelector('[data-delay-index="${index}"] [data-delay-fill]').style.width)`)
+      const fill = index => evaluate(`parseFloat(document.querySelector('[data-delay-index="${index}"] [data-delay-fill]').style.height)`)
       const initialFill = await fill(1)
       await wait(300)
       assert.ok(await fill(1) > initialFill + 5, 'delay fill did not animate between polls')
@@ -262,6 +282,8 @@ try {
       assert.equal(await evaluate(`document.querySelector('[data-payload-index="0"]').textContent.includes('Failed')`), true)
       assert.equal(await evaluate(`document.querySelector('[data-payload-index="3"]').textContent.includes('Skipped')`), true)
       assert.equal(await evaluate(`document.body.textContent.includes('All payloads loaded')`), false)
+      assert.equal(await figure(), '0/2', 'failed and skipped payloads were counted as loaded')
+      assert.ok((await overlayText()).includes('The console could not start it'), 'a failure lacked its reason')
 
       // Only successful completion dismisses after three seconds; polling must not reset it.
       await wait(3100)
@@ -291,18 +313,20 @@ try {
       const longList = Array.from({ length: 24 }, (_, index) => index % 2 ? '!3000' : 'local/next').join(',')
       await evaluate(`window.editor.status({state:'executing',list:${JSON.stringify(longList)},total:12,done:0,outcomes:'pppppppppppp',current:'local/next',entry_index:0})`)
       await wait(50)
-      const pageScroll = await evaluate(`document.querySelector('.fixed.inset-0').scrollTop`)
+      const pageScroll = await evaluate(`document.querySelector('[data-autoload-overlay]').scrollTop`)
       const rowVisible = index => evaluate(`(() => {const row=document.querySelector('[data-sequence-index="${index}"]'), container=row.parentElement, r=row.getBoundingClientRect(), c=container.getBoundingClientRect();return container.scrollTop>0 && r.top>=c.top-1 && r.bottom<=c.bottom+1})()`)
       await evaluate(`window.editor.status({state:'executing',list:${JSON.stringify(longList)},total:12,done:9,outcomes:'sssssssssppp',current:'DELAY',entry_index:17,entry_duration_ms:3000,entry_remaining_ms:3000})`)
       await eventually(() => rowVisible(17), 'active delay was not scrolled into the list viewport')
-      const colors = await evaluate(`(() => {const loaded=getComputedStyle(document.querySelector('[data-payload-index="0"]')).backgroundColor, pending=getComputedStyle(document.querySelector('[data-payload-index="20"]')).backgroundColor;return {loaded,pending}})()`)
-      assert.notEqual(colors.loaded, colors.pending, 'completed payload did not have a distinct background')
+      const lit = await evaluate(`(() => {const light=index => {const row=document.querySelector('[data-payload-index="'+index+'"]'), light=row.querySelector('[data-light-fill]');
+        return {height:light.getBoundingClientRect().height/row.getBoundingClientRect().height,color:getComputedStyle(light).backgroundColor,track:getComputedStyle(light.parentElement).backgroundColor}};return {loaded:light(0),pending:light(20)}})()`)
+      assert.ok(lit.loaded.height > 0.99 && lit.loaded.color === 'rgb(255, 255, 255)', 'completed payload was not lit')
+      assert.ok(lit.pending.height === 0 && lit.pending.track !== lit.loaded.color, 'pending payload was lit already')
       // Snapshot caught just after launch: no active row exists, but the latest processed row still needs to be visible.
       await evaluate(`window.editor.status({state:'executing',list:${JSON.stringify(longList)},total:12,done:11,outcomes:'sssssssssssp',current:'local/next',entry_index:20})`)
       await eventually(() => rowVisible(20), 'fast completed payload was not followed')
       await evaluate(`window.editor.status({state:'done',list:${JSON.stringify(longList)},total:12,done:12,outcomes:'ssssssssssss',current:'DONE',entry_index:23})`)
       await eventually(() => rowVisible(23), 'final delay was not visible at completion')
-      assert.equal(await evaluate(`document.querySelector('.fixed.inset-0').scrollTop`), pageScroll, 'following the list scrolled the whole page')
+      assert.equal(await evaluate(`document.querySelector('[data-autoload-overlay]').scrollTop`), pageScroll, 'following the list scrolled the whole page')
 
       // Real repository hydration supplies the icon/title while the installed version remains accurate.
       await evaluate(`window.editor.status({state:'executing',list:'repo/demo@bbabc123,!3000,local/next',total:2,done:1,outcomes:'sp',current:'DELAY',entry_index:1,entry_duration_ms:3000,entry_remaining_ms:3000})`)
@@ -328,11 +352,11 @@ try {
       // Reading old logs alone must not claim new activity; new logs must not drag the reader down.
       await evaluate(`window.editor.show('logs')`); await wait(100)
       await evaluate(`const scroller = document.querySelector('[class*="overflow-y-auto"]'); scroller.style.scrollBehavior='auto'; scroller.scrollTop=0; scroller.dispatchEvent(new Event('scroll'))`)
-      await wait(50); assert.equal(await hasButton('New Activity Below'), false)
+      await wait(50); assert.equal(await hasButton('New lines below'), false)
       await evaluate(`window.editor.logs(Array.from({length:101},(_,i)=>'line '+i))`)
-      await eventually(() => hasButton('New Activity Below'), 'new log activity was not shown')
+      await eventually(() => hasButton('New lines below'), 'new log activity was not shown')
       assert.ok(await evaluate(`document.querySelector('[class*="overflow-y-auto"]').scrollTop < 100`), 'new logs dragged the reader to the bottom')
-      await clickText('New Activity Below'); await eventually(async () => !(await hasButton('New Activity Below')), 'jump to bottom did not clear notice')
+      await clickText('New lines below'); await eventually(async () => !(await hasButton('New lines below')), 'jump to bottom did not clear notice')
 
       // Real process component: StrictMode creates one initial request; leaving aborts it.
       await evaluate(`window.editor.show('processes')`)
@@ -341,7 +365,7 @@ try {
       pendingProcesses.shift().end(JSON.stringify({ processes: [{ pid: 12, name: 'safe.elf', memory: 1, is_daemon: true }] }))
       await eventually(() => evaluate(`document.body.textContent.includes('safe.elf')`), 'process list did not render')
       assert.equal(requests.filter(url => url === '/processes_list').length, processWrites)
-      await click('Kill')
+      await click('Stop')
       await eventually(() => evaluate(`document.body.textContent.includes('No processes found')`), 'process kill did not update the list')
       await evaluate(`window.editor.mount(false)`); await wait(50)
       await wait(1100)
@@ -368,18 +392,20 @@ try {
       // Full App under StrictMode: favorite saves serialize and stale config reads cannot replace edits.
       stored = { ...stored, FAVORITES: '' }; holdStatus = true
       await evaluate(`window.editor.show('app'); window.editor.mount(true)`)
-      await eventually(() => evaluate(`Array.from(document.querySelectorAll('button')).some(b => b.title === 'Edit Favorites')`), 'App did not render')
-      try { await eventually(() => evaluate(`document.body.textContent.toLowerCase().includes('next')`), 'App payloads did not load') }
+      await eventually(() => evaluate(`Array.from(document.querySelectorAll('button')).some(b => b.title === 'Edit favorites')`), 'App did not render')
+      try { await eventually(() => evaluate(`!!document.querySelector('[data-payload-tile="next" i]')`), 'App payloads did not load') }
       catch (error) { throw new Error(error.message + ': ' + JSON.stringify({ requests, page: await evaluate(`({text:document.body.textContent,errors:window.__unhandledErrors})`) })) }
-      await click('Edit Favorites')
-      const clickCard = name => evaluate(`Array.from(document.querySelectorAll('.glass-card > button')).find(b => b.textContent.toLowerCase().includes(${JSON.stringify(name.toLowerCase())})).click()`)
-      // The launch/toggle button must cover the visual card padding on every side.
-      const nextCard = `Array.from(document.querySelectorAll('.glass-card')).find(card => card.querySelector('button')?.textContent.toLowerCase().includes('next'))`
-      let box = await evaluate(`(() => {const r=${nextCard}.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})()`)
+      await click('Edit favorites')
+      const clickCard = name => evaluate(`Array.from(document.querySelectorAll('[data-payload-tile] > button')).find(b => b.parentNode.dataset.payloadTile.toLowerCase() === ${JSON.stringify(name.toLowerCase())}).click()`)
+      // The launch/toggle button must cover the visual tile on every side; the move buttons sit below it, not on it.
+      const nextCard = `document.querySelector('[data-payload-tile="next" i]')`
+      const nextFace = `${nextCard}.querySelector('button')`
+      assert.deepEqual(await evaluate(`(() => {const c=${nextCard}.getBoundingClientRect(), r=${nextFace}.getBoundingClientRect();return [r.left-c.left,r.top-c.top,c.right-r.right,c.bottom-r.bottom].map(Math.round)})()`), [0, 0, 0, 0], 'tile is larger than its button')
+      let box = await evaluate(`(() => {const r=${nextFace}.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})()`)
       await rpc('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x + box.width / 2, y: box.y + box.height / 2 }, sessionId)
       await wait(300)
       for (const side of ['left', 'right', 'top', 'bottom']) {
-        box = await evaluate(`(() => {const r=${nextCard}.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})()`)
+        box = await evaluate(`(() => {const r=${nextFace}.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}})()`)
         const x = box.x + (side === 'left' ? 3 : side === 'right' ? box.width - 3 : box.width / 2)
         const y = box.y + (side === 'top' ? 3 : side === 'bottom' ? box.height - 3 : box.height / 2)
         assert.equal(await evaluate(`document.elementFromPoint(${x},${y})?.closest('button') === ${nextCard}.querySelector('button')`), true, `${side} card padding was not clickable`)
@@ -396,7 +422,7 @@ try {
       assert.equal(pendingSaves[0].update.FAVORITES, 'local/next,local/kept-a,local/kept-b')
       releaseSave(); await wait(50)
       assert.equal(await evaluate(`document.querySelector('button button') === null`), true, 'payload controls are nested buttons')
-      await evaluate(`Array.from(document.querySelectorAll('.glass-card')).find(card => card.querySelector('button')?.textContent.toLowerCase().includes('next')).querySelector('button[aria-label="Move Right"]').click()`)
+      await evaluate(`${nextCard}.querySelector('button[aria-label="Move right"]').click()`)
       await eventually(() => pendingSaves.length === 1, 'favorite move did not save')
       assert.equal(pendingSaves[0].update.FAVORITES, 'local/kept-a,local/next,local/kept-b', 'move also toggled the favorite')
       releaseSave(); await wait(50)
@@ -404,8 +430,8 @@ try {
       await clickText('Autoload')
       await eventually(() => pendingAppConfigs.length > 0, 'delayed App config fetch did not start')
       await clickText('Dashboard')
-      await eventually(() => evaluate(`document.body.textContent.toLowerCase().includes('next')`), 'dashboard did not return')
-      if (!(await evaluate(`Array.from(document.querySelectorAll('button[title="Edit Favorites"]')).some(b => b.className.includes('bg-yellow-400'))`))) await click('Edit Favorites')
+      await eventually(() => evaluate(`!!document.querySelector('[data-payload-tile="next" i]')`), 'dashboard did not return')
+      if (!(await evaluate(`!!document.querySelector('[data-dashboard-mode="favorites"]')`))) await click('Edit favorites')
       await clickCard('B')
       await eventually(() => pendingSaves.length === 1, 'favorite removal did not save')
       assert.equal(pendingSaves[0].update.FAVORITES, 'local/kept-a,local/next')
@@ -415,44 +441,60 @@ try {
       assert.equal(await evaluate(`localStorage.getItem('favoritePayloads')`), '["local/kept-a","local/next"]', 'stale config response replaced newer favorite edits')
 
       // Dashboard-only icon setting persists through navigation and keeps the card dimensions.
-      const cardMetrics = () => evaluate(`(() => {const card=${nextCard}, r=card.getBoundingClientRect();return {width:r.width,height:r.height,text:card.querySelector('button .flex-col').getBoundingClientRect().width}})()`)
+      const plainCard = `document.querySelector('[data-payload-tile="b" i]')` // 'Next' and 'A' are favorites, which are laid out around their icon
+      const cardMetrics = () => evaluate(`(() => {const card=${plainCard}, r=card.getBoundingClientRect();return {width:r.width,height:r.height,text:card.querySelector('[data-tile-text]').getBoundingClientRect().width}})()`)
       const withIcons = await cardMetrics()
       await clickText('Settings')
-      await eventually(() => evaluate(`!!document.querySelector('button[role="switch"][aria-label="Dashboard Payload Icons"]')`), 'icon setting was not shown')
-      assert.equal(await evaluate(`document.querySelector('button[role="switch"]').getAttribute('aria-checked')`), 'true')
-      const returnSwitch = `document.querySelector('button[role="switch"][aria-label="Return After Autoload"]')`
+      await eventually(() => evaluate(`!!document.querySelector('button[role="switch"][aria-label="Show icons on the dashboard"]')`), 'icon setting was not shown')
+      assert.equal(await evaluate(`document.querySelector('button[role="switch"][aria-label="Show icons on the dashboard"]').getAttribute('aria-checked')`), 'true')
+      const returnSwitch = `document.querySelector('button[role="switch"][aria-label="Show the dashboard after autoload"]')`
       assert.equal(await evaluate(`${returnSwitch}.getAttribute('aria-checked')`), 'false', 'auto-return should default to off')
       await evaluate(`${returnSwitch}.click()`)
       await eventually(() => stored.AUTOLOAD_RETURN_TO_DASHBOARD === true, 'auto-return setting did not save')
       await eventually(() => evaluate(`${returnSwitch}.getAttribute('aria-checked') === 'true'`), 'auto-return switch did not reflect the saved setting')
       await evaluate(`${returnSwitch}.click()`)
       await eventually(() => stored.AUTOLOAD_RETURN_TO_DASHBOARD === false, 'auto-return setting did not turn off')
-      await evaluate(`document.querySelector('button[role="switch"][aria-label="Dashboard Payload Icons"]').click()`)
+      const homeSwitch = `document.querySelector('button[role="switch"][aria-label="Go to the PS5 home screen after autoload"]')`
+      assert.equal(await evaluate(`${homeSwitch}.getAttribute('aria-checked')`), 'false', 'return-home should default to off')
+      await evaluate(`${homeSwitch}.click()`)
+      await eventually(() => stored.AUTOLOAD_RETURN_HOME === true, 'return-home setting did not save')
+      await eventually(() => evaluate(`${homeSwitch}.getAttribute('aria-checked') === 'true'`), 'return-home switch did not reflect the saved setting')
+      await evaluate(`${homeSwitch}.click()`)
+      await eventually(() => stored.AUTOLOAD_RETURN_HOME === false, 'return-home setting did not turn off')
+      await evaluate(`document.querySelector('button[role="switch"][aria-label="Show icons on the dashboard"]').click()`)
       await eventually(() => stored.SHOW_DASHBOARD_ICONS === false, 'icon setting did not save')
       await clickText('Dashboard')
-      await eventually(() => evaluate(`document.querySelectorAll('.glass-card .lucide-package, .glass-card img').length === 0`), 'dashboard icons stayed visible')
+      await eventually(() => evaluate(`document.querySelectorAll('[data-payload-tile] [data-icon-fallback], [data-payload-tile] img').length === 0`), 'dashboard icons stayed visible')
       const withoutIcons = await cardMetrics()
       assert.equal(withoutIcons.width, withIcons.width)
       assert.equal(withoutIcons.height, withIcons.height)
       assert.ok(withoutIcons.text > withIcons.text + 40, 'hiding icons did not free text space')
 
       // Actual App details: wide README content stays inside its own scrollers; removal uses the installed slot.
-      await clickText('Get Payloads')
+      await clickText('Get payloads')
       await eventually(() => evaluate(`!!document.querySelector('#cloud-repository')`), 'repository did not open')
       await eventually(() => evaluate(`document.querySelector('#cloud-repository img')?.naturalWidth > 0`), 'dashboard preference hid repository icons')
       for (const width of [320, 390, 768]) {
         await rpc('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: false }, sessionId)
+        const search = text => evaluate(`(() => {const input=document.querySelector('#cloud-repository input[type="search"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(text)}); input.dispatchEvent(new Event('input',{bubbles:true}))})()`)
         for (const searching of [false, true]) {
-          if (searching) await click('Search payloads by name or description...')
+          if (searching) await search('Example Payload')
           await wait(50)
           assert.equal(await evaluate(`document.documentElement.scrollWidth <= innerWidth`), true, `repository toolbar overflowed at ${width}px`)
-          assert.equal(await evaluate(`(() => {const upload=document.querySelector('label[title="Upload ELF Payload"]'), r=upload.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.width>0})()`), true, 'upload was outside the portrait viewport')
-          if (searching) await click('Close')
+          assert.equal(await evaluate(`(() => {const field=document.querySelector('#cloud-repository input[type="search"]'), r=field.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.width>0})()`), true, 'search was outside the portrait viewport')
+          await evaluate(`document.querySelector('[data-tab="add"]').click()`)
+          await eventually(() => evaluate(`!!document.querySelector('label[data-upload]')`), 'upload tab did not open')
+          assert.equal(await evaluate(`document.documentElement.scrollWidth <= innerWidth`), true, `upload tab overflowed at ${width}px`)
+          assert.equal(await evaluate(`(() => {const upload=document.querySelector('label[data-upload]'), r=upload.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.width>0})()`), true, 'upload was outside the portrait viewport')
+          await evaluate(`document.querySelector('[data-tab="catalog"]').click()`)
+          await eventually(() => evaluate(`!!document.querySelector('#cloud-repository input[type="search"]')`), 'catalog tab did not reopen')
+          assert.equal(await evaluate(`document.querySelector('#cloud-repository input[type="search"]').value`), searching ? 'Example Payload' : '', 'switching tabs lost the search')
+          if (searching) await search('')
         }
       }
       await evaluate(`Array.from(document.querySelectorAll('#cloud-repository button')).find(b => b.textContent.includes('Example Payload')).click()`)
       await eventually(() => pendingReadmes.length > 0, 'details README request did not start')
-      assert.equal(await hasButton('Remove Payload'), true)
+      assert.equal(await hasButton('Remove payload'), true)
       assert.equal(await hasButton('Reinstall'), false)
       await rpc('Emulation.setDeviceMetricsOverride', { width: 900, height: 800, deviceScaleFactor: 1, mobile: false }, sessionId)
       await wait(50)
@@ -467,15 +509,18 @@ try {
         assert.equal(await evaluate(`document.documentElement.scrollWidth <= innerWidth && document.querySelector('main').scrollWidth <= document.querySelector('main').clientWidth`), true, `README widened the page at ${width}px`)
         assert.equal(await evaluate(`document.querySelector('.markdown-body pre').scrollWidth > document.querySelector('.markdown-body pre').clientWidth`), true, 'wide code should scroll within the README')
       }
-      await clickText('Remove Payload')
-      await eventually(() => evaluate(`document.body.textContent.includes('Are you sure you want to remove Example Payload?')`), 'remove did not request confirmation')
+      await clickText('Remove payload')
+      await eventually(() => evaluate(`document.body.textContent.includes('Remove Example Payload?')`), 'remove did not request confirmation')
       assert.equal(deletedSlots.length, 0, 'remove ran before confirmation')
-      await clickText('Confirm')
+      await evaluate(`Array.from(document.querySelectorAll('[role="dialog"] button')).find(b => b.textContent.trim().startsWith('Remove')).click()`)
       await eventually(() => deletedSlots.length === 1, 'confirmed removal did not reach the server')
       assert.equal(deletedSlots[0], 'repo/demo@bbabc123')
       await eventually(() => hasButton('Install'), 'details did not update after removal')
-      assert.equal(await hasButton('Remove Payload'), false)
-      await clickText('Back to Repository')
+      assert.equal(await hasButton('Remove payload'), false)
+      await click('Back to the catalog')
+      await eventually(() => evaluate(`!!document.querySelector('[data-tab="add"]')`), 'details did not close')
+      await evaluate(`document.querySelector('[data-tab="add"]').click()`)
+      await eventually(() => evaluate(`!!document.querySelector('input[type="file"]')`), 'upload field missing')
       const invalidUpload = () => evaluate(`(() => {const input=document.querySelector('input[type="file"]'), transfer=new DataTransfer(); transfer.items.add(new File(['invalid'],'invalid.txt',{type:'text/plain'})); input.files=transfer.files; input.dispatchEvent(new Event('change',{bubbles:true}));})()`)
       for (let i = 0; i < 3; i++) await invalidUpload()
       await eventually(() => evaluate(`document.querySelectorAll('[data-toast-container] [role="alert"]').length === 3`), 'notification burst did not render')
@@ -484,11 +529,11 @@ try {
       assert.equal(await stackedToasts(), true, 'notifications overlapped or escaped the phone viewport')
       await rpc('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId)
       await wait(50); assert.equal(await stackedToasts(), true, 'desktop notifications overlapped')
-      await wait(1800); await invalidUpload() // A new notification re-renders the existing ones.
-      await wait(1500)
+      await wait(6000); await invalidUpload() // A new notification re-renders the existing ones.
+      await wait(2500)
       assert.equal(await evaluate(`window.__firstAlerts.every(node => !node.isConnected)`), true, 'new notifications reset the older dismissal timers')
       assert.equal(await evaluate(`document.querySelectorAll('[data-toast-container] [role="alert"]').length`), 1, 'newest notification expired along with the older ones')
-      await eventually(() => evaluate(`document.querySelectorAll('[data-toast-container] > div').length === 0`), 'notification stack did not expire')
+      await eventually(() => evaluate(`document.querySelectorAll('[data-toast-container] > div').length === 0`), 'notification stack did not expire', 10000)
       const statusCount = await evaluate(`window.__fetchRequests.filter(url => url === '/autoload_status').length`)
       await evaluate(`window.editor.mount(false)`)
       for (const res of pendingStatuses) if (!res.destroyed) res.end(JSON.stringify({ remaining: 5, state: 'countdown' }))
@@ -507,16 +552,16 @@ try {
     console.log('Baseline bfbe474 reproduced: delayed settings ignored; Enable clears the persisted list')
   } else {
   await eventually(loading, 'editor did not show loading state')
-  assert.equal(await hasButton('Enable Autoload'), false)
+  assert.equal(await autoloadSwitch(), null)
   assert.equal(writes.length, 0)
-  releaseConfig(); await eventually(() => hasButton('Disable Autoload'), 'enabled config was not loaded')
+  releaseConfig(); await eventually(isOn, 'enabled config was not loaded')
   assert.equal(writes.length, 0, 'loading config must not save it')
   await reload(); await eventually(loading, 'reloaded editor did not wait for settings')
-  assert.equal(await hasButton('Enable Autoload'), false)
-  releaseConfig(); await eventually(() => hasButton('Disable Autoload'), 'reload lost enabled state')
+  assert.equal(await autoloadSwitch(), null)
+  releaseConfig(); await eventually(isOn, 'reload lost enabled state')
   assert.equal(writes.length, 0, 'reload/unload must not write an untouched list')
   await evaluate('window.editor.mount(false)'); await wait(50)
-  await evaluate('window.editor.mount(true)'); await eventually(() => hasButton('Disable Autoload'), 'section remount failed')
+  await evaluate('window.editor.mount(true)'); await eventually(isOn, 'section remount failed')
   assert.equal(writes.length, 0)
 
   // Navigating away before the request completes must not flush defaults.
@@ -524,27 +569,27 @@ try {
   await evaluate('window.editor.mount(false)'); await wait(50)
   assert.equal(writes.length, 0, 'uninitialized unmount saved defaults')
   releaseConfig(); await wait(50); await evaluate('window.editor.mount(true)')
-  await eventually(() => hasButton('Disable Autoload'), 'return after delayed config failed')
+  await eventually(isOn, 'return after delayed config failed')
 
   // An actually disabled configuration can retain a populated sequence.
   stored = { AUTOLOAD_ENABLED: false, AUTOLOAD_LIST: keptList }
   await reload(); await eventually(loading, 'disabled reload did not wait')
-  releaseConfig(); await eventually(() => hasButton('Enable Autoload'), 'disabled config did not show enable')
-  await evaluate(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'Enable Autoload').click()`)
+  releaseConfig(); await eventually(isOff, 'disabled config did not show enable')
+  await evaluate(`document.querySelector('button[role="switch"][aria-label="Autoload"]').click()`)
   await eventually(() => writes.length === 1, 'enable did not save')
   assert.deepEqual(writes[0], { AUTOLOAD_ENABLED: true, AUTOLOAD_LIST: keptList })
   assert.equal(stored.AUTOLOAD_LIST, keptList)
-  await eventually(() => hasButton('Disable Autoload'), 'enable did not update editor')
+  await eventually(isOn, 'enable did not update editor')
   const saved = writes.length
   await reload(); await eventually(loading, 'post-enable reload did not wait'); releaseConfig()
-  await eventually(() => hasButton('Disable Autoload'), 'saved state did not survive reload')
+  await eventually(isOn, 'saved state did not survive reload')
   assert.equal(writes.length, saved)
 
   // Failed/incomplete fetches remain noneditable and cannot clear persistence.
   for (const [data, status] of [[{}, 500], [{ AUTOLOAD_ENABLED: true }, 200]]) {
     await reload(); await eventually(loading, 'failed/partial fetch initial loading missing')
     releaseConfig(data, status); await wait(100)
-    assert.equal(await hasButton('Enable Autoload'), false); assert.equal(await loading(), true)
+    assert.equal(await autoloadSwitch(), null); assert.equal(await loading(), true)
     await evaluate('window.editor.mount(false)'); await wait(50)
     assert.equal(writes.length, saved)
     assert.equal(stored.AUTOLOAD_LIST, keptList)

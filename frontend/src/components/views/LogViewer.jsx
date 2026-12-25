@@ -1,6 +1,19 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { cn } from '../../utils/helpers'
+import { isTroubleLine, splitLogLine } from '../../utils/logTone'
+import Button from '../ui/Button'
+
+const LogLine = React.memo(({ line }) => {
+  const [sender, message] = splitLogLine(line), trouble = isTroubleLine(line)
+  return (
+    <div data-log-tone={trouble ? 'fault' : undefined}
+      className={cn('border-l-4 pl-4 py-0.5 whitespace-pre-wrap break-words', trouble ? 'border-fault text-fault font-semibold' : 'border-transparent text-fg')}>
+      {sender && <span className={trouble ? undefined : 'text-faint'}>{sender} </span>}{message}
+    </div>
+  )
+})
 
 const LogViewer = ({ logs }) => {
   const { t } = useTranslation()
@@ -17,43 +30,36 @@ const LogViewer = ({ logs }) => {
     setIsAtBottom(atBottom)
   }
 
-  useEffect(() => {
-    if (isAtBottom) {
-      scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'auto' })
-    }
-  }, [logs, isAtBottom])
+  // Jumps, never glides: a scroll event halfway an animation looks like a reader scrolling up and stops the follow.
+  const jumpToBottom = () => { if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight }
+  useEffect(() => { if (isAtBottom) jumpToBottom() }, [logs, isAtBottom])
 
   const scrollToBottom = () => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' })
+    jumpToBottom()
     setIsAtBottom(true)
     setReadLogs(logs)
   }
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col relative group h-full bg-black/40">
+    <div className="flex-1 min-h-0 flex flex-col relative h-full">
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto p-4 md:p-8 font-mono text-sm md:text-base space-y-1.5 custom-scrollbar scroll-smooth overscroll-contain"
+        tabIndex={0}
+        role="log"
+        aria-live="off"
+        className="flex-1 overflow-y-auto overscroll-contain px-2 pt-4 pb-24 md:px-5 md:pt-6 font-mono text-sm md:text-base leading-relaxed"
       >
-        {logs.map((log, i) => (
-          <div key={`${i}-${log}`} className="flex space-x-4 opacity-100 border-l-2 border-transparent hover:border-ps-blue hover:bg-white/5 px-3 py-0.5 transition-all">
-            <span className="text-zinc-600 select-none font-bold shrink-0 w-10 text-right pr-2">{i + 1}</span>
-            <span className="text-ps-blue/80 font-bold">»</span>
-            <span className="text-zinc-200 break-all leading-relaxed tracking-tight">{log}</span>
-          </div>
-        ))}
-        <div className="h-20" /> {/* Bottom spacing for the button */}
+        {logs.map((log, i) => <LogLine key={i} line={log} />)}
+        {logs.length === 0 && <p className="pl-4 font-sans text-lg text-dim">{t("logs.empty", "No log lines yet. New ones appear here by themselves.")}</p>}
       </div>
 
       {!isAtBottom && hasNewLogs && (
-        <button
-          onClick={scrollToBottom}
-          className="absolute bottom-10 inset-x-0 mx-auto w-max px-8 py-4 bg-ps-blue text-white rounded-full font-black uppercase tracking-[0.2em] text-[11px] z-50 flex items-center space-x-3 border border-white/20 shadow-[0_0_50px_rgba(0,149,255,0.4)] animate-bounce hover:scale-105 active:scale-95 transition-transform"
-        >
-          <ChevronDown className="w-5 h-5" />
-          <span>{t("logs.new_activity_btn", "New Activity Below")}</span>
-        </button>
+        <div className="absolute bottom-6 left-0 right-0 flex justify-center pointer-events-none">
+          <Button look="primary" icon={ChevronDown} onClick={scrollToBottom} className="pointer-events-auto">
+            {t("logs.new_activity_btn", "New lines below")}
+          </Button>
+        </div>
       )}
     </div>
   )

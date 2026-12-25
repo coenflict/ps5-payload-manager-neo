@@ -1,41 +1,38 @@
 import React from 'react'
-import { cn, isPS5 } from '../../utils/helpers'
+import { cn } from '../../utils/helpers'
 
-const NavButton = ({ active, onClick, icon: _Icon, label, mobileLabel, className, sidebar, sidebarExpanded, showSeparator, isDonate }) => {
-  return (
-    <div className="flex items-center flex-1 md:flex-none min-w-max">
-      {showSeparator && <div className="w-px h-6 bg-white/10 md:hidden" />}
-      <button
-        onClick={onClick}
-        className={cn(
-          "flex items-center transition-all border group relative outline-none",
-          sidebar
-            ? cn("w-full p-4 mb-2 rounded-2xl border-none", sidebarExpanded ? "justify-start space-x-4" : "justify-center")
-            : (isPS5 ? "flex-row space-x-3 px-6 py-3 rounded-2xl" : "flex-col md:flex-row md:space-x-3 px-4 md:px-6 py-2 md:py-3 rounded-2xl border-none flex-1 md:flex-none"),
-          active
-            ? (sidebar
-              ? (isDonate ? "bg-red-600 text-white shadow-[0_0_20px_rgba(220,38,38,0.3)]" : "bg-ps-blue text-white shadow-[0_0_20px_rgba(0,112,209,0.3)]")
-              : (isDonate ? "text-red-500" : "text-ps-blue font-black"))
-            : (isDonate ? "text-red-500/60" : "bg-transparent text-zinc-400 hover:text-white"),
-          className
-        )}
-      >
-        <_Icon className={cn(
-          "w-6 h-6 shrink-0 group-hover:scale-110 transition-transform",
-          active ? (sidebar ? "text-current" : (isDonate ? "text-red-500" : "text-ps-blue")) : (isDonate ? "text-red-500" : "")
-        )} />
-        <span className={cn(
-          "uppercase tracking-tighter transition-all duration-300 whitespace-nowrap overflow-hidden",
-          sidebar
-            ? (sidebarExpanded ? "opacity-100 w-auto font-bold text-sm" : "opacity-0 w-0")
-            : (isPS5 ? "text-sm font-bold" : "text-[10px] md:text-sm")
-        )}>
-          <span className={cn((isPS5 || sidebar) ? "inline" : "hidden md:inline")}>{label}</span>
-          {!isPS5 && !sidebar && <span className={cn("inline md:hidden", active ? (isDonate ? "text-red-500" : "text-ps-blue") : "font-medium text-zinc-500")}>{mobileLabel}</span>}
-        </span>
-      </button>
-    </div>
-  )
-}
+const Badge = ({ count, label }) => count > 0 && (
+  <span aria-label={label} title={label} className="min-w-[1.5rem] h-6 px-1.5 rounded-md bg-[#FFB020] text-ink text-sm font-bold leading-6 text-center shrink-0">{count}</span>
+)
+
+// `rail` sits on the shell-coloured side plate, otherwise on the phone's bottom bar.
+const NavButton = ({ active, onClick, icon: _Icon, label, rail, expanded, badge = 0, badgeLabel }) => rail ? (
+  <button
+    onClick={onClick}
+    aria-current={active ? 'page' : undefined}
+    aria-label={expanded ? undefined : label}
+    title={expanded ? undefined : label}
+    className={cn(
+      'relative flex items-center w-full h-14 rounded-control font-display font-bold text-xl text-left',
+      expanded ? 'px-4 space-x-4' : 'justify-center',
+      active ? 'text-[#F4F6FB]' : 'text-ink hover:bg-white'
+    )}
+  >
+    <_Icon className="w-6 h-6 shrink-0" strokeWidth={active ? 2.25 : 1.9} />
+    {expanded && <span className="flex-1 min-w-0 truncate">{label}</span>}
+    {expanded ? <Badge count={badge} label={badgeLabel} />
+      : badge > 0 && <span className="absolute top-2.5 right-3.5 w-3 h-3 rounded-full bg-[#FFB020] border-2 border-ink" />}
+  </button>
+) : (
+  <button
+    onClick={onClick}
+    aria-current={active ? 'page' : undefined}
+    className={cn('relative flex-1 min-w-0 h-14 mx-0.5 flex flex-col items-center justify-center rounded-control text-ink', active && 'bg-ink text-[#F4F6FB]')}
+  >
+    <_Icon className="w-6 h-6 shrink-0" strokeWidth={1.9} />
+    <span className="max-w-full px-1 truncate text-xs font-semibold mt-0.5">{label}</span>
+    {badge > 0 && <span aria-label={badgeLabel} className="absolute top-1.5 left-1/2 ml-2.5 w-3 h-3 rounded-full bg-[#FFB020] border-2 border-ink" />}
+  </button>
+)
 
 export default NavButton

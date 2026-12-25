@@ -9,6 +9,12 @@ trap 'rm -rf -- "$TEMPDIR"' EXIT
 
 cd $TEMPDIR
 
+# fetch <file> <sha256> <url>: a changed or truncated archive stops the build.
+fetch() {
+    wget -O "$1" "$3"
+    echo "$2  $1" | sha256sum -c -
+}
+
 # Common compiler tools mapped to SDK wrappers
 export CC=prospero-clang
 export CXX=prospero-clang++
@@ -17,7 +23,8 @@ export NM=prospero-nm
 export RANLIB=prospero-ranlib
 
 echo "=== 1. Building libmicrohttpd 1.0.1 ==="
-wget -O libmicrohttpd.tar.gz https://ftp.gnu.org/gnu/libmicrohttpd/libmicrohttpd-1.0.1.tar.gz
+fetch libmicrohttpd.tar.gz a89e09fc9b4de34dde19f4fcb4faaa1ce10299b9908db1132bbfa1de47882b94 \
+    https://ftp.gnu.org/gnu/libmicrohttpd/libmicrohttpd-1.0.1.tar.gz
 tar xf libmicrohttpd.tar.gz
 cd libmicrohttpd-1.0.1
 ./configure --host=x86_64-pc-freebsd12 \
@@ -30,7 +37,8 @@ make install
 cd $TEMPDIR
 
 echo "=== 2. Building mbedTLS 3.6.0 ==="
-wget -O mbedtls.tar.gz https://github.com/Mbed-TLS/mbedtls/archive/refs/tags/v3.6.0.tar.gz
+fetch mbedtls.tar.gz 32c500e73ee878e193e7d66bf5e4c34fb42bb968a6c9f9488aa466b16f6f3bff \
+    https://github.com/Mbed-TLS/mbedtls/archive/refs/tags/v3.6.0.tar.gz
 tar xf mbedtls.tar.gz
 cd mbedtls-*
 make CC=prospero-clang AR=prospero-ar RANLIB=prospero-ranlib CFLAGS="-Os" lib -j$(nproc)
@@ -42,7 +50,8 @@ cp library/libmbedtls.a library/libmbedx509.a library/libmbedcrypto.a /opt/ps5-p
 cd $TEMPDIR
 
 echo "=== 3. Building libcurl 8.18.0 ==="
-wget -O curl.tar.xz https://curl.haxx.se/download/curl-8.18.0.tar.xz
+fetch curl.tar.xz 40df79166e74aa20149365e11ee4c798a46ad57c34e4f68fd13100e2c9a91946 \
+    https://curl.haxx.se/download/curl-8.18.0.tar.xz
 tar xf curl.tar.xz
 cd curl-8.18.0
 sed -i 's|define USE_XATTR| |g' src/tool_xattr.h

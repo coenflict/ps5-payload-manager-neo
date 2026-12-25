@@ -18,7 +18,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Extract Version
         id: version
@@ -43,6 +43,11 @@ jobs:
           fi
           echo "Release $TAG does not exist. Proceeding."
 
+      - name: Run host tests
+        run: |
+          docker build -f tests/Dockerfile -t pldmgr-tests .
+          docker run --rm --network=none -v "$GITHUB_WORKSPACE:/src:ro" pldmgr-tests make test-host
+
       - name: Build Payload Manager
         env:
           # Self-updates follow the repository that publishes this release, so
@@ -52,12 +57,18 @@ jobs:
           chmod +x build_release.sh
           ./build_release.sh
 
-      - name: Verify update channel marker
+      - name: Verify release file
         run: |
-          # Without the marker the build would identify as the official
-          # channel and reject this repository's releases.
-          grep -aq "PLDMGR_CHANNEL:${{ github.repository }}" "pldmgr_v${{ steps.version.outputs.version }}.elf" || {
-            echo "pldmgr ELF lacks PLDMGR_CHANNEL:${{ github.repository }}"; exit 1; }
+          ELF="pldmgr_v${{ steps.version.outputs.version }}.elf"
+          # Without the channel marker the build would identify as the official
+          # channel and reject this repository's releases; without the version
+          # marker no installed copy accepts it as an update.
+          for MARKER in "PLDMGR_CHANNEL:${{ github.repository }}" "PLDMGR_VER:${{ steps.version.outputs.version }}"; do
+            grep -aqF "$MARKER" "$ELF" || { echo "$ELF lacks $MARKER"; exit 1; }
+          done
+          # The build checks this too. Repeated on the file that gets published:
+          # on a firmware its SDK does not know, it would silently do nothing.
+          python3 tools/check_firmware_support.py "$ELF"
 
       - name: Create Release
         env:

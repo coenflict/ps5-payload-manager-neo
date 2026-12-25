@@ -80,7 +80,7 @@ int download_to_file_limited(const char *url, const char *path, size_t limit) { 
                        ["-Ddownload_to_file=json_unused_download", "-Ddownload_to_file_limited=json_unused_download_limited", "-c", "src/repository.c", "-o", str(repository)],
                        cwd=ROOT, check=True)
         binary = build / "json_size_tests"
-        sources = [source(name) for name in ["history_mgr", "log_server", "payload_mgr", "slot", "sources", "process_mgr", "config", "channel", "upstream"]]
+        sources = [source(name) for name in ["history_mgr", "log_server", "payload_mgr", "slot", "sources", "process_mgr", "config", "channel", "upstream", "firmware"]]
         subprocess.run(common + [str(helper), str(repository), "src/utils.c", "src/sha256.c", *sources,
                                  str(build / "kernel.c"), "tests/json_size_driver.c", "-lcurl", "-o", str(binary)],
                        cwd=ROOT, check=True)
@@ -113,7 +113,7 @@ int download_to_file_limited(const char *url, const char *path, size_t limit) { 
                 count = 30 if mode == "repository" else 300
                 cache.write_text(json.dumps([{"id": f"item-{i}", "name": f"Item {i}", "filename": "safe.elf",
                                              "url": "https://example.invalid/safe.elf", "description": "\x01" * 1000,
-                                             "release_notes": "\x01" * 2000, "icon_key": "shared-icon"} for i in range(count)]))
+                                             "release_notes": "\x01" * 2000, "icon_key": "shared-icon", "fw_min": 100, "fw_max": 1360} for i in range(count)]))
                 Path(str(cache) + ".ts").write_text(str(int(time.time())))
             result = subprocess.run([str(binary), mode], text=True, capture_output=True)
             summaries = [line for line in result.stdout.splitlines() if line.startswith("JSON size checks:")]
@@ -130,6 +130,7 @@ int download_to_file_limited(const char *url, const char *path, size_t limit) { 
                     elif mode == "logs":
                         assert document["logs"] == ["\x01" * 255] * 100
                     elif mode == "payloads":
+                        assert document["self"]["firmware"] == "14.23"
                         assert len(document["items"]) == 400 and len(document["payloads"]) == 400
                         assert all(item["name"] == "\x01" * 250 and item["description"] == "\x01" * 1000 for item in document["items"])
                     elif mode == "processes":
@@ -139,7 +140,8 @@ int download_to_file_limited(const char *url, const char *path, size_t limit) { 
                         items = document["sources"][0]["payloads"]
                         assert len(items) == 30
                         assert all(item["description"] == "\x01" * 1000 and item["release_notes"] == "\x01" * 2000 and
-                                   item["icon_key"] == "shared-icon" and "icon" not in item for item in items)
+                                   item["icon_key"] == "shared-icon" and "icon" not in item and
+                                   (item["fw_min"], item["fw_max"], item["fw"]) == (100, 1360, "incompatible") for item in items)
                 except (ValueError, AssertionError) as error:
                     failures.append((mode, "independent decoding/content check failed: " + str(error)))
         if failures:

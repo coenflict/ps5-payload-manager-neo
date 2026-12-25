@@ -3,6 +3,8 @@
 
 #include <stddef.h>
 
+#include "firmware.h"
+
 /* Payload entry from a repository JSON */
 typedef struct RepoPayload {
     char id[128];
@@ -23,12 +25,16 @@ typedef struct RepoPayload {
     char details_url[1024];
     char asset_pattern[128]; /* upstream asset selector hint from the catalog */
     char extract_file[256];  /* nonempty: upstream asset is an archive */
+    int fw_min, fw_max;      /* supported firmware, major*100+minor; 0 = open/unknown */
 } RepoPayload;
 
 #define PLDMGR_PAYLOAD_DOWNLOAD_LIMIT ((size_t)512 * 1024 * 1024)
 #define PLDMGR_MANIFEST_DOWNLOAD_LIMIT ((size_t)16 * 1024 * 1024)
 int repository_checksum_valid(const char *checksum);
 int repository_entry_valid(const RepoPayload *entry);
+/* Firmware range the catalog declares: its fw_min/fw_max, else a complete
+ * statement in the description. All zero when it says nothing usable. */
+FirmwareRange repository_firmware(const RepoPayload *entry);
 int repository_self_update_entry_valid(const RepoPayload *entry, const char *source_url);
 /* Version reads preserve the descriptor offset; only versioned ELF files qualify. */
 int repository_self_update_version_fd(int fd, char *version, size_t size);

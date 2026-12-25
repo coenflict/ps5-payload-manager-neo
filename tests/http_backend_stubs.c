@@ -14,7 +14,9 @@
 #include "slot.h"
 #include "log_server.h"
 #include "updater.h"
+#include "github_install.h"
 #include "boot_guard.h"
+#include "payload_api.h"
 
 int test_json_failure;
 _Atomic unsigned int test_mutation_calls, test_active_calls;
@@ -33,7 +35,10 @@ void log_server_set_active(void) { test_active_calls++; }
 #endif
 void pldmgr_notify(const char *fmt, ...) { (void)fmt; }
 #ifndef PLDMGR_TEST_REAL_CONFIG
-void config_read(PldmgrConfig *cfg) { memset(cfg, 0, sizeof(*cfg)); cfg->autoload_delay = 5; }
+void config_read(PldmgrConfig *cfg) {
+    memset(cfg, 0, sizeof(*cfg)); cfg->autoload_delay = 5;
+    cfg->payload_api_enabled = !getenv("PLDMGR_TEST_API_DISABLED");
+}
 int config_read_bool(const char *key, int fallback) { (void)key; return fallback; }
 int config_handle_set_json(const char *data) {
     test_config_saves++; test_mutation_calls++;
@@ -72,6 +77,9 @@ int slot_local_key(const char *name, char *out, size_t size) {
 }
 int ps5_launch_elf(const char *path) { (void)path; abort(); }
 int ps5_launch_elf_cancellable(const char *path, PayloadLaunchCancelled cancelled, void *context) { (void)path; (void)cancelled; (void)context; abort(); }
+/* Return-home is off in these fixtures; the autoload suite covers it. */
+int ps5_browser_running(void) { abort(); }
+int ps5_return_to_home(void) { abort(); }
 int payload_mgr_delete_payload(const char *key) { (void)key; test_mutation_calls++; return 0; }
 int payload_mgr_import_to_storage_mode(const char *filename, const char *path,
     const char *mode, const char *origin, const char *detail,
@@ -104,8 +112,10 @@ size_t sources_multi_repository_list_json(char *out, size_t size, int refresh) {
     return repository_list_json(out, size, refresh);
 }
 int sources_repo_install(const char *url, const char *id, const char *mode,
-                        const char *replace, char *out, size_t size) {
-    test_mutation_calls++; (void)url; (void)id; (void)mode; (void)replace; json(out, size, "{\"ok\":true}"); return 0;
+                        const char *replace, int force, char *out, size_t size) {
+    test_mutation_calls++; (void)url; (void)mode; (void)replace;
+    int blocked = !strcmp(id, "blocked_test") && !force;
+    json(out, size, blocked ? "{\"ok\":false,\"blocked\":\"incompatible\"}" : "{\"ok\":true}"); return blocked ? -1 : 0;
 }
 int sources_list_json(char *out, size_t size) { json(out, size, "{\"sources\":[]}"); return test_json_failure ? -1 : 0; }
 int sources_save(const char *data, size_t size) {
@@ -140,8 +150,20 @@ int updater_settings_json(const char *data) {
     test_mutation_calls++; test_post_size = strlen(data);
     return strcmp(data, "invalid_test") == 0 ? CONFIG_INVALID : 0;
 }
-int updater_apply(const char *slot, char *out, size_t size) {
-    test_mutation_calls++; json(out, size, "{\"ok\":false,\"message\":\"stub\"}"); return slot ? 0 : -1;
+int github_inspect_json(const char *repo, int prerelease, char *out, size_t size) {
+    if (test_json_failure) { out[0] = 0; return -1; }
+    snprintf(out, size, "{\"ok\":%s,\"repo\":\"%s\",\"prerelease\":%s}", repo ? "true" : "false", repo ? repo : "",
+             prerelease ? "true" : "false");
+    return repo ? 0 : -1;
+}
+int github_install_json(const char *request, char *out, size_t size) {
+    test_mutation_calls++; test_post_size = strlen(request);
+    int bad = !strcmp(request, "invalid_test");
+    json(out, size, bad ? "{\"ok\":false,\"message\":\"stub\"}" : "{\"ok\":true,\"slot\":\"local/test\"}");
+    return bad ? -1 : 0;
+}
+int updater_apply(const char *slot, int force, char *out, size_t size) {
+    (void)force; test_mutation_calls++; json(out, size, "{\"ok\":false,\"message\":\"stub\"}"); return slot ? 0 : -1;
 }
 int updater_rollback(const char *slot, char *out, size_t size) {
     test_mutation_calls++; json(out, size, "{\"ok\":false,\"message\":\"stub\"}"); return slot ? 0 : -1;
@@ -152,3 +174,23 @@ int updater_wait_entry(const char *entry, char *slot_key, size_t size, UpdaterCa
 int updater_boot_waiting(void) { return 0; }
 void boot_guard_launching(const char *slot_key) { (void)slot_key; }
 void boot_guard_sequence_done(void) {}
+/* Payload API backend: the HTTP layer's routing, policy and envelope are real. */
+int payload_api_info(int enabled, char *out, size_t size) {
+    snprintf(out, size, "{\"ok\":true,\"version\":\"test\",\"api\":%d,\"enabled\":%s}",
+             PAYLOAD_API_LEVEL, enabled ? "true" : "false");
+    return 200;
+}
+static int api_echo(const char *endpoint, const char *a, const char *b, char *out, size_t size) {
+    snprintf(out, size, "{\"ok\":true,\"endpoint\":\"%s\",\"first\":\"%s\",\"second\":\"%s\"}",
+             endpoint, a ? a : "(null)", b ? b : "(null)");
+    return 200;
+}
+int payload_api_status(const char *id, const char *refresh, char *out, size_t size) {
+    return api_echo("status", id, refresh, out, size);
+}
+int payload_api_update(const char *id, const char *slot, char *out, size_t size) {
+    test_mutation_calls++; return api_echo("update", id, slot, out, size);
+}
+int payload_api_launch(const char *id, const char *slot, char *out, size_t size) {
+    test_mutation_calls++; return api_echo("launch", id, slot, out, size);
+}

@@ -18,6 +18,20 @@ jobs:
       - name: Test backend JSON and HTTP with sanitizers and real sockets
         run: docker run --rm --network=none -v "$GITHUB_WORKSPACE:/src:ro" pldmgr-tests make test-host
 
+  native-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # Same script as the release, nothing is published. It ends with the check
+      # that the ELF can start on every required firmware.
+      - name: Build the PS5 ELF with the pinned SDK
+        env:
+          PLDMGR_UPDATE_REPO: ${{ github.repository }}
+        run: ./build_release.sh
+
   shared-state:
     runs-on: macos-latest
     steps:
