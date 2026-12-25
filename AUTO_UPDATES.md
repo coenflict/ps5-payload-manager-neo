@@ -256,6 +256,47 @@ handoff (about a second) at each start.
 To go back to the original Payload Manager, delete `/data/ps5_autoloader/` (or
 its `autoload.txt`).
 
+## Setup with the ElNino autoloader
+
+The [ElNino autoloader](https://github.com/amrly02/elnino-autoloader) (v0.6)
+starts a copy of Payload Manager NG that is stored inside it, also when the
+console is offline. NG, like the original Payload Manager, first looks in its own
+storage for a newer manager and hands over to it. Neo uses that:
+
+1. Upload `pldmgr_v0.8.0.elf` (keep the name) to
+   `/data/pldmgr/payloads/pldmgr/`, for example over FTP. Create the folder if it
+   doesn't exist.
+2. Start the autoloader as usual. NG starts, finds Neo and hands over before it
+   runs any autoload.
+
+Things to know:
+
+- NG only hands over to a **higher version number than its own**. NG 0.7.8 hands
+  over to Neo 0.8.0, but not to Neo 0.7.1. If a later autoloader ships a manager
+  with a higher number than your Neo, put a newer Neo build in that folder.
+- When NG installs an update of itself, it removes other manager files from that
+  folder. Neo runs before that can happen, but put Neo back if NG starts again.
+- Neo's own updates arrive in `/data/pldmgr/self/` and don't touch this folder.
+- NG's *autoload groups* are not used by Neo. Payloads that you start through a
+  group have to be in the normal **Autoload** list.
+- `ps5_autoloader/autoload.txt` belongs to the WebKit, Y2JB, BD-JB and Lua
+  autoloaders above. ElNino's readme mentions it, but v0.6 contains no code that
+  reads it.
+
+This is based on the source code of both projects; it has not been tried on a
+console yet.
+
+## Offline starts and NanoDNS
+
+Without a network the installed payloads start as they are. If you block Sony's
+servers with **NanoDNS** and it is part of your autoload list, names can't be
+resolved until it runs. Neo notices that in about a second and a half, starts the
+installed payloads right away, and repeats the check a few seconds after the
+sequence has finished. Updates it finds then are ready for the next start.
+
+Put NanoDNS first in the list, so that everything after it has working name
+resolution.
+
 ## Limitations
 
 - **Hardware validation.** The update logic is tested on a host against a local

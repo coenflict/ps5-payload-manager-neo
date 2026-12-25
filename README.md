@@ -88,6 +88,12 @@ USB drive. Step-by-step instructions for both:
 [AUTO_UPDATES.md → One-time setup](AUTO_UPDATES.md#one-time-setup-with-webkit-autoloader).
 After that, Neo keeps itself and your payloads current.
 
+### With the ElNino autoloader
+
+Put the release file, without renaming it, in `/data/pldmgr/payloads/pldmgr/`.
+The manager that ElNino starts then hands over to Neo. Details:
+[AUTO_UPDATES.md](AUTO_UPDATES.md#setup-with-the-elnino-autoloader).
+
 ### Manual loading
 
 You can also send the ELF to an ELF loader on port 9021 like any other payload.

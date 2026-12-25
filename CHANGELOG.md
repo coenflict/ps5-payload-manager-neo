@@ -21,6 +21,7 @@ Based on PS5 Payload Manager v0.6.6 by PLK.
 ### 🛠️ Backend & Bug Fixes
 - **Crash guard**: also covers updates installed by hand, from Get Payloads or through the Payload API, survives several restarts, and no longer misses a crash when another payload manager handed over to Neo.
 - **Rollback everywhere**: installs from Get Payloads and the Payload API now keep the replaced version too.
+- **ElNino autoloader**: Neo takes over from the manager that ships with it, without running the autoload list twice. See [AUTO_UPDATES.md](AUTO_UPDATES.md#setup-with-the-elnino-autoloader).
 - **Dead DNS no longer costs time**: when names can't be resolved yet, for example because NanoDNS is part of your autoload list, the installed payloads start right away and the check runs again after the sequence.
 - **Prerelease order**: releases of a followed repository are ordered by publish time, so a mistyped tag no longer hides newer builds.
 - **Reproducible builds**: the PS5 SDK is pinned, and a build that lacks support for a required firmware (14.00 to 14.42 included) fails instead of being released.
