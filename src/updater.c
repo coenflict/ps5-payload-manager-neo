@@ -496,7 +496,7 @@ static void decide(const SlotMeta *meta, const Prefs *p, const RepoPayload *cata
                 snprintf(up.version, sizeof(up.version), "%s", release.tag);
                 snprintf(up.url, sizeof(up.url), "%s", release.asset_url);
                 snprintf(up.sha256, sizeof(up.sha256), "%s", release.sha256);
-                snprintf(up.published, sizeof(up.published), "%s", release.published);
+                snprintf(up.published, sizeof(up.published), "%.10s", release.published);
                 snprintf(up.source, sizeof(up.source), "upstream");
                 upstream_filename(catalog ? catalog->name : meta->name[0] ? meta->name : meta->slot_key + (meta->slot_key[0] == 'r' ? 5 : 6),
                                   &release, up.filename, sizeof(up.filename));
