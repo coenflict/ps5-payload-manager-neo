@@ -270,8 +270,11 @@ static const char *load_member(int fd, const Entry *e, unsigned char *out) {
 }
 
 static int write_output(const char *out_path, const unsigned char *data, size_t size) {
+    /* Named like other staged downloads, so that startup removes it when the
+     * console lost power here (slot_storage_recover). */
     char temp[1100];
-    int n = snprintf(temp, sizeof(temp), "%s.XXXXXX", out_path);
+    const char *slash = strrchr(out_path, '/');
+    int n = snprintf(temp, sizeof(temp), "%.*s.download-XXXXXX", slash ? (int)(slash + 1 - out_path) : 0, out_path);
     if (n < 0 || (size_t)n >= sizeof(temp)) return -1;
     int fd = mkstemp(temp);
     if (fd < 0) return -1;
