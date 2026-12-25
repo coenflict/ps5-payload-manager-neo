@@ -2,8 +2,9 @@
 
 This document describes how to build and deploy **Payload Manager Neo**, a fork
 of [PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-manager) by PLK.
-Build steps are unchanged from the original project; Neo's own update modules
-are described under [Automatic updates](#automatic-updates).
+The build steps are those of the original project, plus a pinned SDK and a
+[firmware check](#sdk-version-and-firmware-support). Neo's own update modules are
+described under [Automatic updates](#automatic-updates).
 
 ## How to Build
 
@@ -12,12 +13,15 @@ You must build the React UI first. This converts the JSX into the `dist/index.ht
 ```bash
 make frontend-build
 ```
+This installs the exact packages of `frontend/package-lock.json` (`npm ci`), then
+lints, tests and builds. CI uses Node.js 22.
 
 ### 2. Build the SDK Docker Image
-If you haven't already, build the SDK environment:
 ```bash
 docker build -t ps5-payload-sdk-pldmgr -f Dockerfile.sdk .
 ```
+Run this again whenever `Dockerfile.sdk` or `build_deps.sh` changed. Docker reuses
+what is still current, but a plain `docker run` keeps using an outdated image.
 
 ### 3. Build the ELF
 Use the SDK container after building the frontend. Preserve your working ELF
@@ -35,12 +39,46 @@ target does not track ordinary header dependencies; use a fresh candidate name
 when changing headers alone. A normal release build with `make all` produces
 `pldmgr.elf` at the repository root.
 
+`./build_release.sh` does all three steps and names the result
+`pldmgr_v<version>.elf`. It shows a step's output only when that step fails.
+`SDK_IMAGE=<name>` makes it (and `deploy.sh`) use another image name.
+
+### SDK version and firmware support
+The PS5 Payload SDK links its own startup code into the ELF, with kernel offsets
+per firmware. On a firmware it does not know, that code returns before `main()`:
+nothing appears on screen or in a log. A build made with an SDK from before
+14.xx support therefore does nothing on 14.23, while the same source built with
+a newer SDK works.
+
+- **The SDK is pinned** by full commit hash in one place, `PS5_PAYLOAD_SDK_COMMIT`
+  in `Dockerfile.sdk`. The current one, `dfcd88c`, covers 1.00 up to 14.42. Try
+  another with `PS5_PAYLOAD_SDK_COMMIT=<full hash> ./build_release.sh`, or with
+  `--build-arg PS5_PAYLOAD_SDK_COMMIT=<full hash>` on `docker build`.
+- **Every build is checked.** After linking, `make` runs
+  `tools/check_firmware_support.py`, which finds the startup code's firmware switch
+  in the ELF and follows it for each required version. If one is missing the build
+  fails and the ELF is deleted. The release workflow repeats the check on the file
+  it is about to publish.
+
+```bash
+make check-firmware ELF=pldmgr_v0.8.0.elf                       # the required list
+python3 tools/check_firmware_support.py any-payload.elf 14.23   # any SDK payload
+```
+
+When new firmware support lands in the SDK: change the commit, add the versions
+to `REQUIRED` in `tools/check_firmware_support.py`, and rebuild. The check proves
+that the offsets are present, not that they are right; that still takes a console.
+
+libmicrohttpd, mbedTLS and curl are fixed versions with SHA-256 checksums in
+`build_deps.sh`. Ubuntu packages (including Clang 18) and the CA bundle are the
+current ones at build time, so two builds are equivalent but not byte-identical.
+
 ## Automated Deploy
 
 For a build-and-send cycle, `deploy.sh` builds the frontend, runs
 `make clean all` in the existing `ps5-payload-sdk-pldmgr` image, and sends the
 root `pldmgr.elf` to port 9021 using `socat`. It does **not** call `/shutdown`,
-build the SDK image, or verify successful startup on the console. If replacing a
+build or update the SDK image, or verify successful startup on the console. If replacing a
 running instance, stop it explicitly with an authorized POST first; keep a
 working ELF outside the root output path because the script cleans that output.
 That clean also removes the embedded CA header, whose regeneration downloads the
@@ -241,7 +279,10 @@ they do not impose download-stream limits or an aggregate daemon memory budget.
 Collection failures become explicit errors rather than successful partial lists.
 
 `.github/workflows/verify.yml` runs all host suites, existing frontend tests,
-and gated frontend build without publishing or deploying. Frontend lint has
+gated frontend build, and the native build with its firmware check, without
+publishing or deploying. `release.yml` only runs when started by hand; it runs
+the host suites and checks the update channel, version and firmware support of
+the ELF before it creates a release. Frontend lint has
 zero errors/warnings and is required before the build. The host suite tests response
 ownership/status handling, request cleanup, and autoload-list bounds. Storage
 transactions, autoload worker concurrency, and PS5 firmware behavior remain

@@ -73,6 +73,7 @@ test-host:
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_firmware_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_unzip_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_github_install_tests.py
+	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_firmware_support_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_storage_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_autoload_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_launcher_tests.py
@@ -98,7 +99,7 @@ test: test-host test-frontend
 frontend-build:
 	@echo "Building frontend..."
 	git submodule update --init --recursive
-	cd frontend && npm install && npm run build
+	cd frontend && npm ci && npm run build
 	@VERSION=$$(grep '#define MENU_VERSION' include/pldmgr.h | awk '{print $$3}' | tr -d '"'); \
 	COMMIT=$$(git rev-parse --short HEAD 2>/dev/null || echo "unknown"); \
 	git diff --quiet || COMMIT="DEV"; \
@@ -147,6 +148,15 @@ $(ELF): $(ASSET_HEADER) $(MANIFEST_HEADER) $(CA_HEADER) $(FAVICON_SVG_HEADER) $(
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $(ELF) $(SRCS) $(LIBS)
 	@echo "Stripping $(ELF)..."
 	$(STRIP) $(ELF)
+	$(PYTHON) tools/check_firmware_support.py $(ELF)
+
+# An ELF that fails the firmware check above must not stay behind as if it were good.
+.DELETE_ON_ERROR:
+
+# Repeats that check on an existing ELF, e.g. `make check-firmware ELF=pldmgr_v0.8.0.elf FIRMWARES="14.23"`.
+.PHONY: check-firmware
+check-firmware:
+	$(PYTHON) tools/check_firmware_support.py $(ELF) $(FIRMWARES)
 
 clean:
 	rm -f $(ELF) $(ASSET_HEADER) $(MANIFEST_HEADER) $(CA_HEADER) $(FAVICON_SVG_HEADER) $(ICON_PNG_HEADER) src/*.o

@@ -10,35 +10,42 @@ if [ -z "$VERSION" ]; then
 fi
 
 OUTPUT_ELF="pldmgr_v${VERSION}.elf"
-IMAGE_NAME="ps5-payload-sdk-pldmgr"
+IMAGE_NAME="${SDK_IMAGE:-ps5-payload-sdk-pldmgr}"
+
+# Runs a build step quietly, but shows the end of its output when it fails.
+BUILD_LOG=$(mktemp "${TMPDIR:-/tmp}/pldmgr-build.XXXXXX")
+trap 'rm -f "$BUILD_LOG"' EXIT
+quiet() {
+    "$@" > "$BUILD_LOG" 2>&1 || { tail -n 40 "$BUILD_LOG"; return 1; }
+}
 
 echo "--- Building Payload Manager Neo v$VERSION (update channel: ${PLDMGR_UPDATE_REPO:-default}) ---"
 
 # 2. Build React Frontend (on Host)
 echo "[1/3] Building React Frontend..."
-make frontend-build > /dev/null 2>&1
+quiet make frontend-build
 if [ $? -ne 0 ]; then
     echo "      !!! Frontend build FAILED!"
     exit 1
 fi
 echo "      Frontend build successful."
 
-# 2b. Build/verify the docker image
-if [[ "$(docker images -q $IMAGE_NAME 2> /dev/null)" == "" ]]; then
-    echo "      Docker image $IMAGE_NAME not found. Building... (this may take a few minutes)"
-    docker build -t $IMAGE_NAME -f Dockerfile.sdk .
-    if [ $? -ne 0 ]; then
-        echo "      !!! Docker image build FAILED!"
-        exit 1
-    fi
-    echo "      Docker image built successfully."
+# 2b. Build the SDK image. Always, because an existing image may hold an older
+# SDK than Dockerfile.sdk asks for; nothing is rebuilt when it is up to date.
+# Set PS5_PAYLOAD_SDK_COMMIT to try another SDK commit.
+echo "      Building or reusing Docker image $IMAGE_NAME... (the first time takes several minutes)"
+quiet docker build --build-arg PS5_PAYLOAD_SDK_COMMIT -t "$IMAGE_NAME" -f Dockerfile.sdk .
+if [ $? -ne 0 ]; then
+    echo "      !!! Docker image build FAILED!"
+    exit 1
 fi
 
 # 3. Build native ELF via Docker
 echo "[2/3] Building native ELF via Docker..."
 # PLDMGR_UPDATE_REPO (owner/repo) selects the self-update channel; empty keeps
 # the default from include/pldmgr.h.
-docker run --rm -v "$(pwd)":/src -w /src $IMAGE_NAME make clean all PLDMGR_UPDATE_REPO="${PLDMGR_UPDATE_REPO:-}" > /dev/null 2>&1
+# The build ends with tools/check_firmware_support.py.
+quiet docker run --rm -v "$(pwd)":/src -w /src "$IMAGE_NAME" make clean all PLDMGR_UPDATE_REPO="${PLDMGR_UPDATE_REPO:-}"
 
 if [ $? -ne 0 ]; then
     echo "      !!! ELF build FAILED!"

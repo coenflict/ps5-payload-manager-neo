@@ -8,7 +8,7 @@ Releases of this fork: [coenflict/ps5-payload-manager-neo](https://github.com/co
 
 Based on PS5 Payload Manager v0.6.6 by PLK.
 
-> **Firmware 14.xx: install this version by hand once.** Neo v0.7.1 and older were built before the PS5 SDK knew firmware 14.xx, so they most likely can't start there and can't update themselves either. Replace your copy with `pldmgr_v0.8.0.elf`; see [AUTO_UPDATES.md](AUTO_UPDATES.md#one-time-setup-with-webkit-autoloader).
+> **Firmware 14.xx: install this version by hand once.** Neo v0.7.1 and older were built before the PS5 SDK knew firmware 14.xx, so they can't start there and can't update themselves either. Replace your copy with `pldmgr_v0.8.0.elf`; see [AUTO_UPDATES.md](AUTO_UPDATES.md#one-time-setup-with-webkit-autoloader).
 
 ### 🚀 Features & UX Improvements
 - **Firmware-aware updates**: Neo compares the console's firmware with what a release and the catalog say they support. A release that isn't for your firmware is never installed automatically and needs a confirmation by hand.
@@ -24,7 +24,7 @@ Based on PS5 Payload Manager v0.6.6 by PLK.
 - **ElNino autoloader**: Neo takes over from the manager that ships with it, without running the autoload list twice. See [AUTO_UPDATES.md](AUTO_UPDATES.md#setup-with-the-elnino-autoloader).
 - **Dead DNS no longer costs time**: when names can't be resolved yet, for example because NanoDNS is part of your autoload list, the installed payloads start right away and the check runs again after the sequence.
 - **Prerelease order**: releases of a followed repository are ordered by publish time, so a mistyped tag no longer hides newer builds.
-- **Reproducible builds**: the PS5 SDK is pinned, and a build that lacks support for a required firmware (14.00 to 14.42 included) fails instead of being released.
+- **Reproducible builds**: the PS5 SDK is pinned, and a build that lacks support for a required firmware fails instead of being released.
 
 ## Neo v0.7.1
 

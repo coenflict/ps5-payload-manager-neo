@@ -24,10 +24,13 @@ echo "      Frontend build successful."
 
 # 2. Build the native ELF via Docker
 echo "[2/3] Building native ELF via Docker..."
-docker run --rm -v "$(pwd)":/src -w /src ps5-payload-sdk-pldmgr make clean all > /dev/null 2>&1
+BUILD_LOG=$(mktemp "${TMPDIR:-/tmp}/pldmgr-deploy.XXXXXX")
+trap 'rm -f "$BUILD_LOG"' EXIT
+docker run --rm -v "$(pwd)":/src -w /src "${SDK_IMAGE:-ps5-payload-sdk-pldmgr}" make clean all > "$BUILD_LOG" 2>&1
 
 if [ $? -ne 0 ]; then
-    echo "      !!! ELF build FAILED! Check Makefile or source errors."
+    tail -n 40 "$BUILD_LOG"
+    echo "      !!! ELF build FAILED! If the firmware check stopped it, rebuild the SDK image (see DEVELOPMENT.md)."
     exit 1
 fi
 echo "      ELF build successful."
