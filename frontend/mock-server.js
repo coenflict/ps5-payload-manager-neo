@@ -93,39 +93,47 @@ let mockSources = [
   { id: 'source_community', name: 'Community Payloads', url: 'https://example.com/community-payloads.json', removable: true }
 ];
 
-// MOCK_AUTOLOAD=1 starts with the autoload countdown instead of the app.
-let autoloadStatus = {
-  remaining: process.env.MOCK_AUTOLOAD ? 10 : -1,
-  total: autoloadList.length,
-  done: 0,
-  current: "IDLE",
-  list: autoloadList.join(',')
+// MOCK_AUTOLOAD=1 starts with the autoload countdown instead of the app. Fields follow src/autoload.c.
+const AUTOLOAD_IDLE = {
+  state: 'disabled', remaining: -1, remaining_ms: -1000, delay: 10, total: 0, done: 0, successful: 0, failed: 0, skipped: 0,
+  outcomes: '', current: '', list: '', entry_index: -1, entry_duration_ms: 0, entry_remaining_ms: 0, updating: false,
 };
+let autoloadStatus = { ...AUTOLOAD_IDLE };
+let autoloadRun = 0;
 
-let simulationTicks = 0;
-
-setInterval(() => {
-  if (autoloadStatus.remaining > 0) {
-    autoloadStatus.remaining--;
-    if (autoloadStatus.remaining === 0) {
-      autoloadStatus.current = autoloadList[0];
-      logs.push(`[PLDMGR] Autoload sequence started: ${autoloadList[0]}`);
+async function runAutoload() {
+  const run = ++autoloadRun, payloads = autoloadList.filter(token => token[0] !== '!');
+  // Counts `field` down in small steps; false once the run was aborted.
+  const pause = async (ms, field) => {
+    for (let left = ms; left > 0 && run === autoloadRun; left -= 100) {
+      if (field) autoloadStatus[field] = left;
+      if (field === 'remaining_ms') autoloadStatus.remaining = Math.ceil(left / 1000);
+      await new Promise(resolve => setTimeout(resolve, 100));
     }
-  } else if (autoloadStatus.remaining === 0 && autoloadStatus.current !== "DONE" && autoloadStatus.current !== "IDLE") {
-    simulationTicks++;
-    if (simulationTicks >= 3) { // 3 seconds per payload simulation
-      simulationTicks = 0;
-      autoloadStatus.done++;
-      if (autoloadStatus.done < autoloadStatus.total) {
-        autoloadStatus.current = autoloadList[autoloadStatus.done];
-        logs.push(`[PLDMGR] Autoloading: ${autoloadStatus.current}`);
-      } else {
-        autoloadStatus.current = "DONE";
-        logs.push(`[PLDMGR] Autoload sequence complete`);
-      }
-    }
+    if (run === autoloadRun && field) autoloadStatus[field] = 0;
+    return run === autoloadRun;
+  };
+  autoloadStatus = { ...AUTOLOAD_IDLE, state: 'countdown', total: payloads.length, outcomes: 'p'.repeat(payloads.length), list: autoloadList.join(',') };
+  if (!await pause(autoloadStatus.delay * 1000, 'remaining_ms')) return;
+  Object.assign(autoloadStatus, { state: 'executing', remaining: 0 });
+  for (const [index, token] of autoloadList.entries()) {
+    const delay = token[0] === '!' ? Number(token.slice(1)) : 0;
+    Object.assign(autoloadStatus, { entry_index: index, current: delay ? 'DELAY' : token, entry_duration_ms: delay, entry_remaining_ms: delay });
+    if (delay) { if (!await pause(delay, 'entry_remaining_ms')) return; continue; }
+    // The first payload waits for the update check, like the boot gate does.
+    autoloadStatus.updating = index === 0;
+    if (index === 0 && !await pause(4000)) return;
+    autoloadStatus.updating = false;
+    logs.push(`[PLDMGR] Autoloading: ${token}`);
+    if (!await pause(1500)) return;
+    const done = ++autoloadStatus.done;
+    autoloadStatus.successful++;
+    autoloadStatus.outcomes = 's'.repeat(done) + 'p'.repeat(payloads.length - done);
   }
-}, 1000);
+  Object.assign(autoloadStatus, { state: 'done', current: 'DONE' });
+  logs.push(`[PLDMGR] Autoload sequence complete`);
+}
+if (process.env.MOCK_AUTOLOAD) runAutoload();
 
 // --- API Routes ---
 
@@ -293,16 +301,15 @@ app.post('/manage\\:upload', (req, res) => {
 
 app.post('/abort', (req, res) => {
   logs.push(`[PLDMGR] Autoload sequence aborted by user`);
-  autoloadStatus.remaining = -1;
-  autoloadStatus.current = "IDLE";
+  autoloadRun++;
+  Object.assign(autoloadStatus, { state: 'aborted', remaining: -1, remaining_ms: -1000, current: '' });
   res.send('OK');
 });
 
 app.post('/autoload_clear', (req, res) => {
   logs.push(`[PLDMGR] Autoload status cleared`);
-  autoloadStatus.done = 0;
-  autoloadStatus.current = "IDLE";
-  autoloadStatus.remaining = -1;
+  autoloadRun++;
+  autoloadStatus = { ...AUTOLOAD_IDLE };
   res.send('OK');
 });
 
@@ -313,7 +320,7 @@ app.post('/shutdown', (req, res) => {
 });
 
 // SSE for logs
-app.get('/processes_list', (req, res) => res.json(processes));
+app.get('/processes_list', (req, res) => res.json({ processes }));
 app.get('/history_list', (req, res) => res.json([]));
 app.post('/process_kill', (req, res) => res.json({ ok: true }));
 app.get('/usb_move_check', (req, res) => res.json({
