@@ -19,7 +19,9 @@
  * replaced: the previous boot did not crash, so its record is discarded.
  * Returns the number of payloads rolled back. */
 int boot_guard_evaluate(int replaced_running_instance);
-void boot_guard_updated(const char *slot_key, const char *version);
+/* Call after every install that replaced a build, by whatever route. The pair
+ * stays on record across restarts until that version survived a healthy run. */
+void boot_guard_updated(const char *slot, const char *version);
 void boot_guard_launching(const char *slot_key);
 void boot_guard_sequence_done(void);
 void boot_guard_tick(void); /* main loop: ends the probation window */
