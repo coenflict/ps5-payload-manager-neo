@@ -134,7 +134,7 @@ you enter `owner/repo` or a GitHub address. From then on:
 
 **Example: kstuff on 14.23.** The catalog's kstuff-ng 1.05 is for firmware up to
 13.60. The 14.23 build is published at `Fenix46/kstuff-ng-14.23` with lower
-version numbers. Add it with **Get Payloads → Add from GitHub** (or upload
+version numbers. Add it with **Get payloads → Add your own → From GitHub** (or upload
 the ELF and let it follow that repository), and Neo keeps you on that line.
 
 ### Further protections
@@ -198,7 +198,7 @@ Both names are case-sensitive. (Maintainers: a release is published with
 1. On your computer, make a folder named `ps5_autoloader` containing
    `pldmgr.elf` and `autoload.txt` (the single line `pldmgr.elf`).
 2. Launch WebKit Autoloader as usual; the original Payload Manager starts. In
-   **Get Payloads**, install and launch **ps5upload**. WebKit Autoloader's ELF
+   **Get payloads**, install and launch **ps5upload**. WebKit Autoloader's ELF
    loader only accepts payloads sent from the console itself, so start the
    helper this way rather than with the app's *Send payload* button.
 3. In the [ps5upload](https://github.com/phantomptr/ps5upload) app, enter the
@@ -236,7 +236,7 @@ inserted.)
 Launch WebKit Autoloader again: Neo now starts instead of the original. Open
 `http://<PS5-IP>:8084` and:
 
-- install your payloads from **Get Payloads**, so each one knows its source;
+- install your payloads from **Get payloads**, so each one knows its source;
   payloads you uploaded yourself can follow a repository, see
   [Following one repository](#following-one-repository-pinning);
 - put them in order under **Autoload** (delays such as `!4000` still work)

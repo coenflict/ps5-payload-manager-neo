@@ -127,7 +127,7 @@ const AutoloadView = ({
       if (itemObj.kind === 'local') {
         displayName = itemObj.name || parsed.displayName
         version = itemObj.version || parsed.version
-        sourceName = t("app.dashboard.other_source_badge", "Other Source")
+        sourceName = t("app.dashboard.other_source_badge", "Other source")
       } else {
         repoMeta = (getRepoEntry && itemObj.source_url && itemObj.id)
           ? getRepoEntry(itemObj.source_url, itemObj.id)
@@ -339,14 +339,14 @@ const AutoloadView = ({
         </section>
 
         <section className={cn('flex-col min-h-0 min-w-0', subView === 'add' ? 'flex' : 'hidden lg:flex')}>
-          <div className="flex items-center justify-between shrink-0 min-h-[3rem] mb-3 md:pr-3">
+          <div className="flex items-center justify-between shrink-0 min-h-[3rem] mb-3">
             <div className="flex items-center min-w-0">
               <IconButton icon={ArrowLeft} label={t("autoload.back_to_sequence", "Back to sequence")} onClick={() => setSubView('list')} className="mr-4 lg:hidden" />
               <h3 className="text-2xl leading-tight min-w-0">{t("autoload.available_title", "Available payloads")}</h3>
             </div>
             <Button small icon={Timer} className="ml-3 shrink-0" onClick={() => setShowDelayModal(true)}>{t("autoload.add_delay_btn", "Add delay")}</Button>
           </div>
-          <div className="flex-1 min-h-0 md:overflow-y-auto md:pr-3 space-y-2">
+          <div className="flex-1 min-h-0 md:overflow-y-auto md:-mx-4 md:px-4 md:-mt-2 md:pt-2 md:pb-4 space-y-2">
             {availableSlots.map((item) => {
               const meta = resolveMeta(item)
               const blocked = hasKstuff && isKstuff(item.id || item.filename || item.slot)

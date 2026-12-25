@@ -14,8 +14,10 @@ Based on PS5 Payload Manager v0.6.6 by PLK.
 - **Firmware-aware updates**: Neo compares the console's firmware with what a release and the catalog say they support. A release that isn't for your firmware is never installed automatically and needs a confirmation by hand.
 - **Kernel payloads wait for you**: kstuff, etaHEN, Linux loaders and similar payloads now default to *Notify only*. Policies you saved yourself don't change.
 - **Follow one repository**: a payload that follows its own repository ignores the catalog completely, so an official release with a higher number no longer replaces, for example, a 14.23 build of kstuff. Moving to such a repository is offered as a *switch* and never happens by itself.
-- **Add from GitHub**: install a payload straight from a repository's release and keep it updated from there. Releases that ship a `.zip` with one payload work too.
-- **New interface**: a console-inspired design made for the couch, with larger text and controls on the PS5, an **Updates** page in the main menu, a light that shows at a glance whether everything runs, something waits for you or something failed, and a "next start" overview on the dashboard.
+- **From GitHub**: install a payload straight from a repository's release and keep it updated from there. Releases that ship a `.zip` with one payload work too.
+- **New interface**: redesigned from the ground up around the console itself, for the couch and the phone. A curved white plate carries the menu, and the light along its edge shows how things are going: white when everything runs, pulsing blue while Neo works, amber when something waits for you, red when something failed. Text and controls are larger on the PS5.
+- **Updates page and next start**: decisions that wait for you have their own page in the main menu, and the dashboard shows what will load at the next start and which versions.
+- **Get payloads in three parts**: the catalog, what is installed, and *Add your own* (GitHub, USB or an upload from your phone or computer).
 - **Upstream v0.6.4 to v0.6.6 merged**: Go Home After Autoload, the Payload API, new categories, Hungarian, DNS fixes for NanoDNS setups, and more. See the original project's entries below.
 
 ### 🛠️ Backend & Bug Fixes

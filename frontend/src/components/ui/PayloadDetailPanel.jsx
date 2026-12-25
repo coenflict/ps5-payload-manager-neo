@@ -195,7 +195,7 @@ const PayloadDetailPanel = ({
           {canRemove && (
             <Button look="danger" icon={Trash2} disabled={isInstalling} className={cn('w-full', action && 'mt-3')}
               onClick={() => onDelete(installedSlot, payload.name || payload.filename)}>
-              {t("app.dashboard.removePayload", "Remove Payload")}
+              {t("app.dashboard.removePayload", "Remove payload")}
             </Button>
           )}
           <dl className={cn((action || canRemove) && 'mt-6')}>

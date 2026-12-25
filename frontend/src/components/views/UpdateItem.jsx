@@ -35,6 +35,10 @@ const reasonFor = (item, firmware, t) => {
     case 'available':
       return item.sensitive ? t('updates.reason_kernel', 'It patches the kernel, so it is only installed when you say so.')
         : item.policy === 'notify' ? t('updates.reason_notify', 'You chose to be told about new versions. Install it when you are ready.') : item.message
+    case 'approval':
+      if (item.sensitive && !firmware) return t('updates.reason_console', 'The firmware of this console is not known, so nothing that patches the kernel is installed by itself.')
+      if (item.sensitive && !range) return t('updates.reason_range', '{{version}} does not say whether it supports firmware {{firmware}}. Install it only if you know that it does.', { version: item.latest, firmware })
+      return t('updates.reason_major', '{{version}} is a new major version. Check what changed before you install it.', { version: item.latest })
     case 'switch':
       return t('updates.reason_switch', 'Your installed build came from elsewhere. Installing {{version}} switches this payload to {{repo}}.',
         { version: item.latest, repo: repoLabel(item.repo || item.upstream) })

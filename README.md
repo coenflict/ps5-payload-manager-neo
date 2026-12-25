@@ -45,9 +45,10 @@
 - **Keeps itself up to date — as Neo.** Neo updates only from Neo's own
   releases. It never switches to the original Payload Manager or another fork,
   and skips a new build that fails to start.
-- **Made for the couch.** A console-inspired interface with large text and
-  controls, an Updates page that shows what waits for you, and the next start at
-  a glance.
+- **Made for the couch.** The interface borrows the console's own shape: a white
+  plate with a line of light along its edge. White means everything runs, blue
+  means it is working, amber means something waits for you, red means something
+  failed.
 
 All details are in [AUTO_UPDATES.md](AUTO_UPDATES.md).
 
@@ -102,8 +103,8 @@ You can also send the ELF to an ELF loader on port 9021 like any other payload.
 
 The **Autoload** tab runs a sequence of payloads every time Payload Manager starts.
 
-- **Autoload Delay** (in Settings) is the wait *before* the sequence starts.
-- **Add Delay** inserts a pause *between* two entries, for payloads that need time to start before the next one is sent.
+- **Wait before autoload** (in Settings, or **Start delay** on the Autoload page) is the wait *before* the sequence starts.
+- **Add delay** inserts a pause *between* two entries, for payloads that need time to start before the next one is sent.
 
 **If `elfldr` is in your autoload list**, put it at the end of the list or add a delay of a few seconds right after it. Launching `elfldr` replaces the loader that is already running, and the new one needs a moment to start. Payloads sent during that moment can fail. You only need `elfldr` in the list if you want to send payloads remotely from other devices.
 
@@ -121,6 +122,7 @@ The **Autoload** tab runs a sequence of payloads every time Payload Manager star
 - [PLK](https://github.com/itsPLK) — author of [PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-manager), on which Neo is based, the autoloaders and the payloads mirror.
 - [Contributors to PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-manager/graphs/contributors).
 - [John Törnblom](https://github.com/john-tornblom) — for the [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) and homebrew samples used as reference.
+- [Lettersoup](https://github.com/lettersoup/Sofia-Sans) — for the Sofia Sans typeface (SIL Open Font License).
 - Everyone else contributing to the PS5 homebrew scene.
 
 ## Donations

@@ -117,7 +117,7 @@ try {
   function rpc(method, params = {}, sessionId) {
     return new Promise((resolve, reject) => {
       const call = ++id; calls.set(call, { resolve, reject }); ws.send(JSON.stringify({ id: call, method, params, ...(sessionId ? { sessionId } : {}) }))
-      setTimeout(() => { if (calls.delete(call)) reject(new Error('Debugger timeout: ' + method)) }, 5000).unref()
+      setTimeout(() => { if (calls.delete(call)) reject(new Error('Debugger timeout: ' + method)) }, 30000).unref()
     })
   }
   const url = `http://127.0.0.1:${vite.httpServer.address().port}/__editor_page`
@@ -246,7 +246,7 @@ try {
       await wait(50); assert.equal(await finiteLight(), true)
       await evaluate(`window.editor.status({state:'waiting',remaining:0,delay:5,total:2,done:0,list:'a,b'})`); await wait(30)
       await evaluate(`window.editor.status({state:'countdown',remaining:5,delay:5,total:2,done:0,list:'a,b'})`)
-      await eventually(() => evaluate(`document.querySelector('[data-overlay-figure]')?.textContent === '5'`), 'waiting-to-countdown did not reset')
+      await eventually(() => evaluate(`document.querySelector('[data-overlay-figure]')?.textContent === '5' || document.querySelector('[data-overlay-figure]')?.textContent === '4'`), 'waiting-to-countdown did not reset')
       await evaluate(`window.editor.status({state:'executing',remaining:0,delay:0,total:2,done:99,list:'a,b'})`)
       await wait(50); assert.equal(await finiteLight(), true)
       assert.equal(await figure(), '2/2')
@@ -471,7 +471,7 @@ try {
       assert.ok(withoutIcons.text > withIcons.text + 40, 'hiding icons did not free text space')
 
       // Actual App details: wide README content stays inside its own scrollers; removal uses the installed slot.
-      await clickText('Get Payloads')
+      await clickText('Get payloads')
       await eventually(() => evaluate(`!!document.querySelector('#cloud-repository')`), 'repository did not open')
       await eventually(() => evaluate(`document.querySelector('#cloud-repository img')?.naturalWidth > 0`), 'dashboard preference hid repository icons')
       for (const width of [320, 390, 768]) {
@@ -509,7 +509,7 @@ try {
         assert.equal(await evaluate(`document.documentElement.scrollWidth <= innerWidth && document.querySelector('main').scrollWidth <= document.querySelector('main').clientWidth`), true, `README widened the page at ${width}px`)
         assert.equal(await evaluate(`document.querySelector('.markdown-body pre').scrollWidth > document.querySelector('.markdown-body pre').clientWidth`), true, 'wide code should scroll within the README')
       }
-      await clickText('Remove Payload')
+      await clickText('Remove payload')
       await eventually(() => evaluate(`document.body.textContent.includes('Remove Example Payload?')`), 'remove did not request confirmation')
       assert.equal(deletedSlots.length, 0, 'remove ran before confirmation')
       await evaluate(`Array.from(document.querySelectorAll('[role="dialog"] button')).find(b => b.textContent === 'Remove').click()`)

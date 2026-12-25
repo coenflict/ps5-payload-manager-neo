@@ -583,7 +583,7 @@ function App() {
           t("storage_hub.pinned_title", "This payload follows its own repository"),
           t("storage_hub.pinned_message", "{{name}} gets its updates from a repository you chose, so the catalog does not replace it. Install updates or change the repository on the Updates page.", { name: displayName }),
           () => navigate('updates'),
-          t("storage_hub.open_updates", "Open Updates")
+          t("storage_hub.open_updates", "Open updates")
         )
         return
       } else if (data?.blocked === 'incompatible' && !options.force) {
@@ -706,7 +706,7 @@ function App() {
 
   if (isOffline) {
     return (
-      <div className="room min-h-screen text-fg flex" data-tone="fault">
+      <div className="room room-left min-h-screen text-fg flex" data-tone="fault">
         <div className="shell relative shrink-0 w-3 md:w-[14vw]"><ShellEdge tone="fault" className="md:!w-[7vw]" /></div>
         <div className="flex-1 min-w-0 flex items-center pl-16 pr-6 py-10 md:pl-[13vw] md:pr-16">
           <div className="max-w-3xl">
@@ -855,8 +855,8 @@ function App() {
           "max-w-[1800px] mx-auto w-full min-w-0 flex flex-col",
           view === 'autoload'
             ? (isPS5
-                ? "pt-8 px-16 pb-6 flex-1 min-h-0 overflow-hidden"
-                : "pt-6 px-5 pb-28 md:pt-8 md:px-16 md:pb-6 md:flex-1 md:min-h-0 md:overflow-hidden")
+                ? "pt-12 px-16 pb-6 flex-1 min-h-0 overflow-hidden"
+                : "pt-6 px-5 pb-28 md:pt-12 md:px-16 md:pb-6 md:flex-1 md:min-h-0 md:overflow-hidden")
             : (isPS5
                 ? "pt-12 px-16 pb-12 flex-1 overflow-y-auto"
                 : "pt-6 px-5 pb-32 md:pt-12 md:px-16 md:pb-12 md:flex-1 md:overflow-y-auto")
@@ -988,7 +988,7 @@ function App() {
       </div>
 
       {loading && (
-        <div className="room fixed inset-0 z-[9999] flex" data-tone="working" role="status" aria-live="polite">
+        <div className="room room-left fixed inset-0 z-[9999] flex" data-tone="working" role="status" aria-live="polite">
           <div className="shell relative shrink-0 w-3 md:w-[14vw]"><ShellEdge tone="working" className="md:!w-[7vw]" /></div>
           <div className="flex-1 min-w-0 flex flex-col md:flex-row items-start md:items-center justify-center md:justify-start pl-16 pr-6 md:pl-[13vw] md:pr-16">
             <PayloadIcon
@@ -1014,7 +1014,7 @@ function App() {
         </div>
       )}
       {showLogs && (
-        <div className="room fixed inset-0 z-[9999] flex flex-col" data-tone={tone}>
+        <div className="room room-top fixed inset-0 z-[9999] flex flex-col" data-tone={tone}>
           <div className="shell on-plate relative z-10 flex items-center justify-between px-5 pt-4 pb-2 md:px-8 shrink-0">
             <h3 className="text-3xl leading-none">{t("app.logs.title", "Logs")}</h3>
             <IconButton icon={X} label={t("app.logs.close", "Close logs")} onClick={() => setShowLogs(false)} />

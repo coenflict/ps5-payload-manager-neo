@@ -132,7 +132,7 @@ const AutoloadOverlay = ({ status, items = [], itemsLoading = false, onCancel, o
   const tone = !isDone ? 'working' : status.failed > 0 ? 'fault' : hasIssues ? 'held' : 'ok'
   let position = 0
   return (
-    <div data-autoload-overlay data-tone={tone} className="room fixed inset-0 text-fg z-[9999] overflow-y-auto">
+    <div data-autoload-overlay data-tone={tone} className="room room-under fixed inset-0 text-fg z-[9999] overflow-y-auto">
       <div className="relative h-full min-h-[20rem] flex flex-col md:flex-row">
         {/* The console's plate, wide open. Its light says how the whole sequence is doing. */}
         <div className="shell on-plate relative z-10 shrink-0 md:w-[42%] flex flex-col md:justify-center px-5 pt-6 pb-5 md:py-0 md:pl-[5vw] md:pr-6">
