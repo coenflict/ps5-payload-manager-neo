@@ -196,6 +196,10 @@ test('getRouteFromHash handles null, undefined, whitespace, and empty paths grac
   assert.deepEqual(getRouteFromHash('#///'), { type: 'dashboard' })
 })
 
+test('updates is a page of the navigation, so back leads to the dashboard', () => {
+  assert.deepEqual(getHistoryChain({ type: 'updates' }), [{ type: 'dashboard' }, { type: 'updates' }])
+})
+
 test('seedHistory creates proper baseline stack for settings and sources', () => {
   const actions = []
   const originalWindow = globalThis.window

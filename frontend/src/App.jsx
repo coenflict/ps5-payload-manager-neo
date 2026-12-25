@@ -963,7 +963,7 @@ function App() {
 
           {view === 'updates' && (
             <UpdatesView
-              onBack={() => navigate('settings')}
+              onNavigate={navigate}
               addToast={addToast}
               showConfirm={showConfirm}
             />

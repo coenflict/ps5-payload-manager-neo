@@ -125,7 +125,7 @@ export function getHistoryChain(route) {
   delete baseRoute.mode
 
   let chain = []
-  if (baseRoute.type === 'sources' || baseRoute.type === 'updates') {
+  if (baseRoute.type === 'sources') {
     chain = [
       { type: 'dashboard' },
       { type: 'settings' },
@@ -695,9 +695,9 @@ export function useHistoryNavigation({
 
     if (prevView === 'dashboard') {
       writeHistory(route, false)
-    } else if (newView === 'sources' || newView === 'updates' || newView === 'move_from_usb') {
+    } else if (newView === 'sources' || newView === 'move_from_usb') {
       writeHistory(route, false)
-    } else if ((prevView === 'sources' || prevView === 'updates') && newView === 'settings') {
+    } else if (prevView === 'sources' && newView === 'settings') {
       if (window.history && window.history.length > 1) {
         window.history.back()
         return
