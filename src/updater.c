@@ -775,7 +775,8 @@ static void decide(SlotMeta *meta, const Prefs *p, const RepoPayload *catalog, l
                     (meta->source[0] && !upstream_parse_repo(meta->source, &spec));
     int catalog_own = catalog && have_repo && entry_in_repo(catalog, &spec);
     int from_repo = have_repo && (!pinned || slot_from_repo(meta, &spec));
-    int prerelease = p->prerelease || upstream_version_is_prerelease(meta->version); /* already running one follows newer ones */
+    /* Someone already running a prerelease of this source follows newer ones. */
+    int prerelease = p->prerelease || ((from_repo || !pinned) && upstream_version_is_prerelease(meta->version));
     AssetRule rules[4];
     size_t rule_count = have_repo ? asset_rules(meta, p, catalog, from_repo, rules) : 0;
     if (have_repo) snprintf(d->upstream, sizeof(d->upstream), "%s/%s", spec.owner, spec.repo);

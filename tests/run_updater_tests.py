@@ -591,11 +591,16 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-updater-') as temp:
     check(payload_bytes(upload) == F['v0.1.2'] and not (payloads / upload / '.previous').exists())
     # Any other bytes stay an explicit switch.
     (payloads / upload / 'my-upload.elf').write_bytes(LOCAL)
-    (payloads / upload / 'meta.json').write_text(json.dumps({'schema': 2, 'kind': 'local', 'filename': 'my-upload.elf', 'origin': 'web_upload'}))
+    (payloads / upload / 'meta.json').write_text(json.dumps({'schema': 2, 'kind': 'local', 'filename': 'my-upload.elf', 'origin': 'web_upload', 'version': 'v1.06-beta'}))
     fork('v0.1.1', 'v0.1.2')
+    server.routes[fork_api]['body'] = json.dumps([
+        release('v0.2-beta', '2026-12-25T10:00:00Z', F['v0.1.3'], f'{BASE}/dl/fork/v0.1.3/kstuff.elf', prerelease=True),
+        *json.loads(server.routes[fork_api]['body'])]).encode()
     settings(upload, policy='auto')
     doc, _ = status('manual', env=fw1423)
-    check(items(doc)[upload]['state'] == 'switch' and payload_bytes(upload) == LOCAL, items(doc)[upload])
+    state = items(doc)[upload]
+    check(state['state'] == 'switch' and payload_bytes(upload) == LOCAL, state)
+    check(state['latest'] == 'v0.1.2', 'a beta from elsewhere does not opt in to the pinned repository\'s betas')
 
     # A file written by Neo 0.7.1 loads unchanged; its saved "safe" stays.
     before = (data / 'updates.json').read_text()
