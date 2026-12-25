@@ -68,6 +68,7 @@ test-host:
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_repository_icons_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_self_update_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_updater_tests.py
+	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_boot_guard_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_firmware_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_storage_tests.py
 	HOST_CC="$(HOST_CC)" $(PYTHON) tests/run_autoload_tests.py

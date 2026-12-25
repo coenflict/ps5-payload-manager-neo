@@ -1,5 +1,8 @@
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -7,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -25,6 +29,15 @@
 
 #ifndef PLDMGR_NETWORK_WAIT_MS
 #define PLDMGR_NETWORK_WAIT_MS 5000
+#endif
+#ifndef PLDMGR_PROBE_MS
+#define PLDMGR_PROBE_MS 1500        /* lookup + connect before a startup pass counts as offline */
+#endif
+#ifndef PLDMGR_PATIENT_PROBE_MS
+#define PLDMGR_PATIENT_PROBE_MS 8000 /* later passes: nothing waits for them */
+#endif
+#ifndef PLDMGR_RETRY_UNIT_MS
+#define PLDMGR_RETRY_UNIT_MS 1000
 #endif
 #define DEFAULT_BUDGET 20
 #define MAX_BUDGET 300
@@ -613,6 +626,125 @@ static int wait_for_network(void) {
     return 0;
 }
 
+/* An address says nothing about DNS: with the console's DNS pointed at a
+ * payload from the autoload list (nanodns), every lookup fails until autoload
+ * launched it. One bounded lookup and connect decides whether this pass is
+ * worth holding the sequence for. The lookup runs in its own thread because
+ * getaddrinfo cannot be interrupted; an abandoned one frees the probe itself. */
+typedef struct {
+    pthread_mutex_t mutex;
+    pthread_cond_t cond;
+    long long deadline;
+    int users, finished, reachable;
+} Probe;
+
+static int probe_host(const char *url, long long deadline) {
+    const char *host = strstr(url, "://");
+    char name[256], port[8];
+    if (!host) return 0;
+    host += 3;
+    size_t n = strcspn(host, ":/");
+    if (!n || n >= sizeof(name)) return 0;
+    memcpy(name, host, n); name[n] = 0;
+    if (host[n] == ':') snprintf(port, sizeof(port), "%.*s", (int)strspn(host + n + 1, "0123456789"), host + n + 1);
+    else snprintf(port, sizeof(port), "%s", strncasecmp(url, "https", 5) ? "80" : "443");
+    struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM }, *found = NULL;
+    if (getaddrinfo(name, port, &hints, &found) || !found) return 0;
+    int connected = 0;
+    int fd = socket(found->ai_family, found->ai_socktype, found->ai_protocol);
+    long long left = deadline - now_ms();
+    if (fd >= 0 && left > 0 && !fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK)) {
+        connected = !connect(fd, found->ai_addr, found->ai_addrlen);
+        struct pollfd ready = { .fd = fd, .events = POLLOUT };
+        int error = 0; socklen_t size = sizeof(error);
+        if (!connected && errno == EINPROGRESS && poll(&ready, 1, (int)left) == 1)
+            connected = !getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) && !error;
+    }
+    if (fd >= 0) close(fd);
+    freeaddrinfo(found);
+    return connected;
+}
+
+static void probe_release(Probe *probe) { /* mutex held */
+    int last = --probe->users == 0;
+    pthread_mutex_unlock(&probe->mutex);
+    if (!last) return;
+    pthread_cond_destroy(&probe->cond);
+    pthread_mutex_destroy(&probe->mutex);
+    free(probe);
+}
+
+static void *probe_worker(void *argument) {
+    Probe *probe = argument;
+    /* Either host will do: one site being down is not a dead connection. */
+    int reachable = probe_host(REPOSITORY_SOURCE_URL, probe->deadline) ||
+                    (now_ms() < probe->deadline && probe_host(PLDMGR_GITHUB_API, probe->deadline));
+    pthread_mutex_lock(&probe->mutex);
+    probe->finished = 1; probe->reachable = reachable;
+    pthread_cond_signal(&probe->cond);
+    probe_release(probe);
+    return NULL;
+}
+
+static int internet_reachable(int timeout_ms) {
+    Probe *probe = calloc(1, sizeof(*probe));
+    if (!probe) return 0;
+    pthread_mutex_init(&probe->mutex, NULL);
+    pthread_cond_init(&probe->cond, NULL);
+    probe->deadline = now_ms() + timeout_ms;
+    probe->users = 2;
+    long long deadline = probe->deadline;
+    pthread_t thread;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 512 * 1024);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    int rc = pthread_create(&thread, &attr, probe_worker, probe);
+    pthread_attr_destroy(&attr);
+    pthread_mutex_lock(&probe->mutex);
+    if (rc) probe->users--;
+    while (!rc && !probe->finished && now_ms() < deadline && !is_cancelled()) {
+        struct timespec wake;
+        clock_gettime(CLOCK_REALTIME, &wake);
+        wake.tv_nsec += 50000000;
+        if (wake.tv_nsec >= 1000000000) { wake.tv_sec++; wake.tv_nsec -= 1000000000; }
+        pthread_cond_timedwait(&probe->cond, &probe->mutex, &wake);
+    }
+    int reachable = probe->finished && probe->reachable;
+    probe_release(probe);
+    return reachable;
+}
+
+/* A pass that found no working connection is repeated once autoload is over
+ * (by then a DNS payload may be up), then a few times with growing pauses.
+ * Whatever such a pass installs is used at the next launch. */
+static const int retry_delays[] = { 5, 30, 120, 600 };
+static int retry_armed, retry_count; /* state_mutex */
+static long long retry_at;           /* 0: starts counting when autoload is over */
+
+static void retry_after_pass(int offline, int manual) {
+    pthread_mutex_lock(&state_mutex);
+    if (!offline) retry_armed = retry_count = 0;
+    else if (!manual) { retry_armed = retry_count < (int)(sizeof(retry_delays) / sizeof(retry_delays[0])); retry_at = 0; }
+    pthread_mutex_unlock(&state_mutex);
+}
+
+static int start_pass(int boot, int manual);
+void updater_tick(int autoload_active) {
+    long long now = now_ms();
+    pthread_mutex_lock(&state_mutex);
+    int due = 0;
+    if (retry_armed && !running && !autoload_active && !cancel_requested) {
+        if (!retry_at) retry_at = now + (long long)retry_delays[retry_count] * PLDMGR_RETRY_UNIT_MS;
+        due = now >= retry_at;
+        if (due) { retry_armed = 0; retry_count++; }
+    }
+    pthread_mutex_unlock(&state_mutex);
+    if (!due) return;
+    pldmgr_log("[Updater] Checking for updates again.\n");
+    if (start_pass(0, 0) < 0) retry_after_pass(1, 0);
+}
+
 static void build_items(int boot) {
     SlotMeta *slots = NULL; size_t count = 0;
     EntryList entries;
@@ -659,17 +791,19 @@ static void build_items(int boot) {
     slot_free_all(slots);
 }
 
-static void refresh_catalogs(void) {
+/* -1 when a catalog could not be refreshed and the connection turned out dead. */
+static int refresh_catalogs(int probe_ms) {
     SlotMeta *slots = NULL; size_t count = 0;
-    repository_ensure_fresh(0);
-    if (slot_list_all(&slots, &count)) return;
-    for (size_t i = 0; i < count && !is_cancelled(); i++) {
+    int dead = repository_ensure_fresh(0) && !internet_reachable(probe_ms);
+    if (dead || slot_list_all(&slots, &count)) return dead ? -1 : 0;
+    for (size_t i = 0; i < count && !dead && !is_cancelled(); i++) {
         if (strcmp(slots[i].kind, SLOT_KIND_REPO) || !slots[i].source_url[0] || is_pldmgr_official_source(slots[i].source_url)) continue;
         int seen = 0;
         for (size_t k = 0; k < i; k++) if (!strcmp(slots[k].source_url, slots[i].source_url)) seen = 1;
-        if (!seen) sources_ensure_fresh(slots[i].source_url, 0);
+        if (!seen) dead = sources_ensure_fresh(slots[i].source_url, 0) && !internet_reachable(probe_ms);
     }
     slot_free_all(slots);
+    return dead ? -1 : 0;
 }
 
 static void mark_remaining(const char *state, const char *message) {
@@ -699,19 +833,25 @@ static void *worker(void *argument) {
     load_settings(&settings);
     int enabled = settings.enabled || options.manual;
     int self_update = settings.self_update;
+    int probe_ms = options.boot ? PLDMGR_PROBE_MS : PLDMGR_PATIENT_PROBE_MS, offline = 0;
     free_settings(&settings);
     if (!enabled) {
         mark_remaining("disabled", "Automatic updates are disabled");
         pthread_mutex_lock(&state_mutex); boot_gate = 0; pthread_cond_broadcast(&state_cond); pthread_mutex_unlock(&state_mutex);
     }
-    if (wait_for_network()) {
+    /* Offline releases the autoload gate at once: every item is marked done. */
+    const char *reason = wait_for_network() ? "No network" :
+                         !internet_reachable(probe_ms) || refresh_catalogs(probe_ms) ? "No internet or DNS" : NULL;
+    if (reason && !is_cancelled()) {
+        offline = 1;
         set_network("offline");
-        pldmgr_log("[Updater] No network; launching installed payloads.\n");
-        mark_remaining("offline", "No network; installed version used");
+        pldmgr_log("[Updater] %s; launching installed payloads.\n", reason);
+        char message[96];
+        snprintf(message, sizeof(message), "%s; installed version used", reason);
+        mark_remaining("offline", message);
         goto finished;
     }
     set_network("online");
-    refresh_catalogs();
     if (!enabled) goto finished;
     for (size_t i = 0;; i++) {
         char slot[128]; int autoload;
@@ -725,6 +865,7 @@ static void *worker(void *argument) {
     mark_remaining("skipped", "Update check cancelled");
     if (self_update && !is_cancelled()) channel_check_update(options.manual ? 0 : BOOT_RECHECK_SECONDS);
 finished:
+    retry_after_pass(offline, options.manual);
     pthread_mutex_lock(&state_mutex);
     running = 0; boot_gate = 0; last_run = (long)time(NULL);
     pthread_cond_broadcast(&state_cond);

@@ -5,8 +5,9 @@ Compiles the actual updater, upstream resolver, boot guard, release channel,
 repository, sources and slot storage. Only the network-presence probe is
 replaced. Covers upstream-first updates, catalog fallback, ETag caching, rate
 limits, checksum/ELF rejection, policies, approval, rollback, the boot budget,
-offline boots, crash rollback and fork-safe self-update channels."""
+offline boots, dead DNS with retries after autoload, crash rollback and fork-safe self-update channels."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import sys
 import http.server
@@ -116,14 +117,15 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-updater-') as temp:
         '-ffunction-sections', '-fdata-sections', '-fno-omit-frame-pointer',
         '-fsanitize=thread' if args.thread_sanitize else '-fsanitize=address,undefined',
         '-I' + str(build), '-Iinclude', f'-DPLDMGR_GITHUB_API="{BASE}/gh"', f'-DPLDMGR_UPDATE_REPO="{CHANNEL}"',
-        '-DPLDMGR_NETWORK_WAIT_MS=300', '-DBOOT_GUARD_PROBATION_SECONDS=1']
-    objects = []
-    for name in ['updater', 'upstream', 'boot_guard', 'channel', 'repository', 'sources', 'slot',
-                 'utils', 'json_helpers', 'sha256', 'config']:
-        extra = ['-Dpldmgr_get_local_ip=updater_test_ip'] if name == 'updater' else []
+        '-DPLDMGR_NETWORK_WAIT_MS=300', '-DPLDMGR_PATIENT_PROBE_MS=1500', '-DPLDMGR_RETRY_UNIT_MS=5', '-DBOOT_GUARD_PROBATION_SECONDS=1']
+    def compile_source(name):
+        extra = ['-Dpldmgr_get_local_ip=updater_test_ip', '-Dgetaddrinfo=updater_test_getaddrinfo'] if name == 'updater' else []
         obj = build / (name + '.o')
         subprocess.run(flags + extra + ['-c', f'src/{name}.c', '-o', str(obj)], cwd=ROOT, check=True)
-        objects.append(str(obj))
+        return str(obj)
+    with ThreadPoolExecutor(3) as pool:
+        objects = list(pool.map(compile_source, ['updater', 'upstream', 'boot_guard', 'channel', 'repository', 'sources', 'slot',
+                 'utils', 'json_helpers', 'sha256', 'config']))
     binary = build / 'updater_tests'
     subprocess.run(flags + objects + ['tests/updater_driver.c', '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections', '-lcurl', '-o', str(binary)], cwd=ROOT, check=True)
 
@@ -378,20 +380,43 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-updater-') as temp:
     check(items(doc)[kstuff]['state'] == 'disabled' and 'rc=0' in waits)
     check(run('settings', json.dumps({'enabled': True, 'budget': 20})).stdout.strip() == '0')
 
+    # Dead DNS (its payload is still in the autoload list): the gate opens at
+    # once and installed payloads launch. The pass is repeated once autoload is
+    # over; what it finds is installed for the next launch.
+    def forget_checks():
+        for cached in [*(data / 'upstream').glob('upstream_*'), *data.glob('repo_cache_*.ts')]:
+            cached.unlink()
+    K['v2.2'], K['v2.3'] = elf(b'kstuff v2.2'), elf(b'kstuff v2.3')
+    no_dns = build / 'no-dns'
+    before = meta(kstuff)['version']
+    upstream('v2.2', etag='"r6"')
+    for name, limit in [('UPDATER_DNS_DEAD', 1000), ('UPDATER_DNS_HANG', 2500)]:
+        no_dns.touch(); forget_checks()
+        doc, waits = status('pass', kstuff, env={name: str(no_dns)})
+        wait = re.search(r'rc=(\d) ms=(\d+)', waits)
+        check(wait.group(1) == '0' and int(wait.group(2)) < limit, waits)
+        check(items(doc)[kstuff]['state'] == 'offline' and doc['network'] == 'offline' and meta(kstuff)['version'] == before)
+    requests = server.count('/')
+    out = run('retry', kstuff, no_dns, 0, env={'UPDATER_DNS_DEAD': str(no_dns)}).stdout
+    check('LOOKUPS 6' in out and server.count('/') == requests, out)  # three retries, two hosts each
+    check(meta(kstuff)['version'] == before)
+    out = run('retry', kstuff, no_dns, 1, env={'UPDATER_DNS_DEAD': str(no_dns)}).stdout
+    check(int(re.search(r'WAIT rc=0 ms=(\d+)', out)[1]) < 1000 and 'LOOKUPS 1\n' in out, out)  # one good pass ends it
+    doc = json.loads(out[out.index('{'):])
+    check(doc['network'] == 'online' and items(doc)[kstuff]['state'] == 'updated' and meta(kstuff)['version'] == 'v2.2', items(doc)[kstuff])
+
     # ── Boot guard ────────────────────────────────────────────
+    # The guard itself is covered by run_boot_guard_tests.py; here: a real pass
+    # records its update for the next boot, and a crash there undoes it.
+    guard_file = data / 'boot_guard.txt'
     current = meta(kstuff)['version']
     prior = json.loads((payloads / kstuff / '.previous' / 'meta.json').read_text())['version']
-    run('guard-launch', kstuff, current)
-    check(run('guard-eval', '1').stdout.strip() == '0' and meta(kstuff)['version'] == current, 'replaced instance is not a crash')
-    run('guard-launch', kstuff, current, 'healthy')
-    check(run('guard-eval', '0').stdout.strip() == '0' and meta(kstuff)['version'] == current, 'healthy boot keeps the update')
-    run('guard-launch', smp, '0.0.0-not-installed')
-    check(run('guard-eval', '0').stdout.strip() == '0' and meta(smp)['version'] == '1.7', 'only the exact installed version is undone')
-    run('guard-launch', kstuff, current, 'done')  # crash during probation
-    check(run('guard-eval', '0').stdout.strip() == '1' and meta(kstuff)['version'] == prior)
+    check(f'{kstuff}|{current}' in guard_file.read_text().split('unproven=')[1])
+    for boot, expected in [('1000', '0'), ('5000', '1')]:
+        out = run('guard-boot', 1, kstuff, env={'GUARD_BOOT': boot}).stdout.strip()
+        check(out == expected, (boot, out))
+    check(meta(kstuff)['version'] == prior)
     check(json.loads((data / 'updates.json').read_text())['payloads'][kstuff]['skip'] == current)
-    check('state=clean' in (data / 'boot_guard.txt').read_text())
-    check(run('guard-eval', '0').stdout.strip() == '0')
 
     # ── Release channel ───────────────────────────────────────
     fork = lambda v: elf(b'manager', b'PLDMGR_VER:' + v.encode(), b'PLDMGR_CHANNEL:' + CHANNEL.encode())
@@ -406,6 +431,10 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-updater-') as temp:
     check(run('fd-matches', selfdir / 'pldmgr_v0.99.0.elf').stdout.strip() == '1')
     check(run('fd-matches', selfdir / 'pldmgr_v1.0.0.elf').stdout.strip() == '0')
     check(run('handoff').stdout.split()[:2] == ['1', '0.99.0'], 'fork never hands off to upstream or another fork')
+    # The legacy folder is where other managers look for a newer build; Neo reads
+    # it for no handoff (no ping-pong) and leaves its contents alone.
+    neo = payloads / 'pldmgr' / f'pldmgr_v{running}.elf'
+    neo.write_bytes(fork(running))
     run('attempt', '0.99.0')
     check(run('handoff').stdout.split()[0] == '0', 'a build that never came up is skipped')
     check('failed=0.99.0' in (selfdir / 'state.txt').read_text())
@@ -423,6 +452,7 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-updater-') as temp:
     check((selfdir / 'pldmgr_v0.98.0.elf').read_bytes() == good)
     check(not (selfdir / 'pldmgr_v1.0.0.elf').exists() and (payloads / 'pldmgr' / 'pldmgr_v5.0.0.elf').exists())
     check(run('handoff').stdout.split()[:2] == ['1', '0.98.0'])
+    check(neo.read_bytes() == fork(running), 'self-updates leave the build other managers hand over to')
     impostor = official('0.98.1')
     server.route('/dl/manager-0.98.1', impostor)
     server.route(channel_api, [{'tag_name': 'v0.98.1', 'draft': False, 'prerelease': False,
@@ -443,7 +473,7 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-updater-') as temp:
     server.shutdown(); server.server_close()
     doc, waits = status('manual')
     check(all(payload_bytes(key) == value for key, value in snapshot.items()))
-    check(items(doc)[kstuff]['state'] in ('current', 'failed', 'disabled'), items(doc)[kstuff])
+    check(items(doc)[kstuff]['state'] == 'offline' and doc['network'] == 'offline', items(doc)[kstuff])
     check(not list(payloads.glob('.download-*')) and not list(selfdir.glob('.download-*')))
     print(f'Updater: {checks} checks passed (upstream-first, catalog fallback, ETag/304, rate limit, checksum/ELF '
-          'rejection, policies, approval, rollback, boot budget, offline, crash guard, release channel)')
+          'rejection, policies, approval, rollback, boot budget, offline, dead DNS, crash guard, release channel)')

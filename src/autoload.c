@@ -340,6 +340,9 @@ static void *autoload_worker(void *argument) {
     return_home_after_success(&cfg);
     return NULL;
 aborted:
+    /* What was launched still has to survive probation; without this the record
+     * would stay "launching" and an ordinary reboot would look like a crash. */
+    boot_guard_sequence_done();
     free(entries); finish(AUTOLOAD_ABORTED);
     pldmgr_log("[Autoload] Sequence aborted.\n"); return NULL;
 }
