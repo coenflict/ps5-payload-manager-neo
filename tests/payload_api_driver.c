@@ -242,7 +242,7 @@ static void update_policy(void) {
     stub_gate = UPDATE_GATE_PINNED;
     for (int force = 0; force < 2; force++) {
         CHECK(click(NULL, force ? "replace" : NULL, NULL, force));
-        CHECK(has("\"blocked\":\"pinned\"")); CHECK(has("Updates page"));
+        CHECK(has("\"blocked\":\"pinned\"")); CHECK(has("Updates page") && has("Stopped by"));
     }
     /* Also when the pinned slot is the one another source would take over */
     snprintf(stub_gate_slot, sizeof(stub_gate_slot), "%s", official_key);

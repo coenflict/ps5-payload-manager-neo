@@ -800,19 +800,19 @@ typedef struct { int unattended, force; } InstallCaller;
 /* One question to the update policy. installed is NULL for a first install.
  * Returns 0 to go ahead, or -1 with the refusal written to jb. */
 static int gate_refuses(const SlotMeta *installed, const RepoPayload *entry, InstallCaller caller, JsonListBuilder *jb) {
-    char reason[256] = "", reason_e[6 * 256];
+    char reason[256] = "", message[320], reason_e[6 * 320];
     UpdateGate gate = update_policy_gate(installed, entry, caller.unattended, reason, sizeof(reason));
     int incompatible = gate == UPDATE_GATE_INCOMPATIBLE, pinned = gate == UPDATE_GATE_PINNED;
     /* Policies are about existing slots, and a click overrules all but a pin. */
     if (!incompatible && (gate == UPDATE_GATE_ALLOW || !installed || (!caller.unattended && !pinned))) return 0;
     if (incompatible && !caller.unattended && caller.force) return 0;
-    if (pinned && !caller.unattended)
-        snprintf(reason, sizeof(reason), "This payload is pinned to its own release repository. Update it from the Updates page.");
-    else if (!reason[0])
-        snprintf(reason, sizeof(reason), "%s", incompatible ? "This version does not support this console's firmware"
+    if (!reason[0])
+        snprintf(reason, sizeof(reason), "%s", pinned ? "This payload is pinned to its own release repository"
+                                             : incompatible ? "This version does not support this console's firmware"
                                                             : "The update settings of this payload hold this version back");
+    snprintf(message, sizeof(message), "%s%s", reason, pinned && !caller.unattended ? ". Update it from the Updates page." : "");
     const char *kind = pinned ? "pinned" : incompatible ? "incompatible" : "held";
-    json_escape_checked(jb, reason, reason_e, sizeof(reason_e));
+    json_escape_checked(jb, message, reason_e, sizeof(reason_e));
     json_append(jb, "{\"ok\":false,\"blocked\":\"%s\",\"message\":\"%s\"}", kind, reason_e);
     pldmgr_log("[PLDMGR] Install of %s %s stopped (%s): %s\n", entry->id, entry->version, kind, reason);
     return -1;
