@@ -15,6 +15,7 @@
 #include "config.h"
 #include "process_mgr.h"
 #include "pldmgr.h"
+#include "install_stubs.h"
 #define LEGACY_PATHS_MAP_PATH PAYLOADS_STORAGE_DIR "/.legacy_paths.json"
 
 static int format_failure;

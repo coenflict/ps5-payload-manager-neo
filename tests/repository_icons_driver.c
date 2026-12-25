@@ -6,6 +6,7 @@
 #include "config.h"
 #include "json_helpers.h"
 #include "pldmgr.h"
+#include "install_stubs.h"
 void config_read(PldmgrConfig *config) { memset(config, 0, sizeof(*config)); config->multi_sources_enabled = 1; }
 int config_write_last_update(long value) { (void)value; return 0; }
 int download_to_file_limited(const char *url, const char *destination, size_t limit) {

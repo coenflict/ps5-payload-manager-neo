@@ -88,6 +88,7 @@ Branch on `error`. `message` is English text for logs and may change.
 | `busy` | 409 | Another install or update is in progress. Try again later. |
 | `local_slot` | 409 | The copy was uploaded or imported from USB, so it has no catalog to update from. |
 | `source_removed` | 409 | The copy came from a source the user has since removed. |
+| `held` | 409 | *API level 2.* The user's update settings stop this version: it needs their approval, updates are off or pinned to another repository, or the version doesn't support the console's firmware. `message` says which. Nothing was downloaded or changed. Don't retry automatically; point the user to Payload Manager's update settings. |
 | `not_allowed` | 409 | Payload Manager itself can't be managed through the API (any endpoint except `info`). |
 | `download_failed` | 502 | The catalog or payload couldn't be downloaded, or the checksum didn't match. Nothing was changed. |
 | `launch_failed` | 500 | The payload is stored but couldn't be started. |
@@ -103,7 +104,7 @@ Branch on `error`. `message` is English text for logs and may change.
 a payload can tell the user why other calls fail.
 
 ```json
-{ "ok": true, "version": "0.6.5", "api": 1, "enabled": true }
+{ "ok": true, "version": "0.6.5", "api": 2, "enabled": true }
 ```
 
 | Field | Meaning |
@@ -155,8 +156,8 @@ the cached copy is 3 hours old.
 | `slots[].kind` | `repo` (installed from a catalog) or `local` (uploaded or imported from USB). |
 | `slots[].installed_version` | Installed version. Empty for `local`. |
 | `slots[].latest_version` | Version in the source's catalog. Absent for `local`, or when the id is no longer in the catalog. |
-| `slots[].update_available` | `true` when `update` would install something. Same rules as the **Update** button in Payload Manager: a newer version, or the same version with a different checksum. |
-| `slots[].updatable` | `false` when `update` will refuse this copy; `reason` then holds the error code it would return (`local_slot`, `source_removed`, `not_in_catalog`, or `internal_error` if the sources can't be read). |
+| `slots[].update_available` | `true` when `update` would install something. Same rules as the **Update** button in Payload Manager: a newer version, or the same version with a different checksum. `false` when the user's update settings hold that version (`reason` is then `held`); `latest_version` still names it. |
+| `slots[].updatable` | `false` when `update` will refuse this copy; `reason` then holds the error code it would return (`local_slot`, `source_removed`, `not_in_catalog`, `held` (API level 2), or `internal_error` if the sources can't be read). |
 | `slots[].catalog_checked_at` | When the catalog used for this answer was downloaded. |
 | `slots[].stale` | `true` when a refresh was due but the download failed and an older cached catalog was used, or when no catalog could be downloaded at all (`latest_version` is then absent). Show "couldn't check for updates", not "up to date". |
 
@@ -189,6 +190,9 @@ version (see `launch`), and doesn't stop a running copy.
 ```
 
 - When there is nothing to update, the call succeeds with `"updated": false`.
+- The user's update settings apply (API level 2): a version they hold back is
+  refused with `held` before anything is downloaded.
+- The replaced version is kept, so the user can restore it in Payload Manager.
 - It never installs an older version, and never installs a payload that isn't
   installed yet.
 - The slot key stays the same after an update, except for a copy installed

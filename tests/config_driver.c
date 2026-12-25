@@ -13,6 +13,7 @@
 #include "pldmgr.h"
 #include "slot.h"
 #include "sha256.h"
+#include "install_stubs.h"
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x); exit(1); } } while (0)
 static const char *fault_name;

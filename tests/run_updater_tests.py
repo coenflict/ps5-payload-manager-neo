@@ -125,7 +125,7 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-updater-') as temp:
         return str(obj)
     with ThreadPoolExecutor(3) as pool:
         objects = list(pool.map(compile_source, ['updater', 'upstream', 'boot_guard', 'channel', 'repository', 'sources', 'slot',
-                 'utils', 'json_helpers', 'sha256', 'config']))
+                 'utils', 'json_helpers', 'sha256', 'config', 'firmware']))
     binary = build / 'updater_tests'
     subprocess.run(flags + objects + ['tests/updater_driver.c', '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections', '-lcurl', '-o', str(binary)], cwd=ROOT, check=True)
 

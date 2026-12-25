@@ -11,7 +11,7 @@ static const struct { const char *code; int status; } api_errors[] = {
     {"not_found", 404}, {"not_installed", 404}, {"not_in_catalog", 404},
     {"method_not_allowed", 405},
     {"ambiguous_slot", 409}, {"busy", 409}, {"local_slot", 409},
-    {"source_removed", 409}, {"not_allowed", 409},
+    {"source_removed", 409}, {"not_allowed", 409}, {"held", 409},
     {"launch_failed", 500}, {"internal_error", 500},
     {"download_failed", 502},
 };
