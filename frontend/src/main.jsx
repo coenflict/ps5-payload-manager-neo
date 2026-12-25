@@ -6,6 +6,10 @@ import App from './App.jsx'
 import { RepositoryProvider } from './contexts/RepositoryContext'
 import ErrorBoundary from './components/ui/ErrorBoundary'
 import './i18n'
+import { UpdatesProvider } from './contexts/UpdatesContext'
+import { trackInputMode } from './utils/inputMode'
+
+trackInputMode()
 
 // Setup global uncaught error display before anything else runs
 if (typeof window !== 'undefined') {
@@ -25,7 +29,7 @@ if (typeof window !== 'undefined') {
         container = document.createElement('div');
         container.id = 'ps5-global-error-overlay';
         container.style.cssText =
-          'position:fixed;top:0;left:0;right:0;bottom:0;background:#08080a;color:#f87171;padding:24px;font-family:monospace;font-size:13px;z-index:9999999;overflow:auto;white-space:pre-wrap;line-height:1.5;box-sizing:border-box;';
+          'position:fixed;top:0;left:0;right:0;bottom:0;background:#0C1226;color:#f87171;padding:24px;font-family:monospace;font-size:13px;z-index:9999999;overflow:auto;white-space:pre-wrap;line-height:1.5;box-sizing:border-box;';
         const target = document.body || document.documentElement;
         if (target) {
           target.appendChild(container);
@@ -72,7 +76,9 @@ createRoot(document.getElementById('root')).render(
   <ErrorBoundary>
     <StrictMode>
       <RepositoryProvider>
-        <App />
+        <UpdatesProvider>
+          <App />
+        </UpdatesProvider>
       </RepositoryProvider>
     </StrictMode>
   </ErrorBoundary>,

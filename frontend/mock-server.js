@@ -1,5 +1,6 @@
 import express from 'express';
 import { mutationPolicy } from './mock-policy.js';
+import { FIRMWARE, items, usb, autoloadList, processes, updates, github } from './mock-fixtures.js';
 import fs from 'fs';
 import path from 'path';
 
@@ -31,7 +32,7 @@ app.use((req, res, next) => {
   next();
 });
 
-const PORT = 8081;
+const PORT = process.env.MOCK_PORT || 8081;
 
 let logs = [
   "[PLDMGR] Mock Server initialized",
@@ -83,6 +84,8 @@ const communityRepository = [
   }
 ];
 
+const firmwareOf = p => /^kstuff(-ng)?$/.test(p.name) ? { fw_min: 100, fw_max: 1360, fw: 'incompatible' } : { fw_min: 0, fw_max: 0, fw: 'unknown' };
+
 let lastRepositoryUpdate = Math.floor(Date.now() / 1000);
 
 let mockSources = [
@@ -90,15 +93,15 @@ let mockSources = [
   { id: 'source_community', name: 'Community Payloads', url: 'https://example.com/community-payloads.json', removable: true }
 ];
 
+// MOCK_AUTOLOAD=1 starts with the autoload countdown instead of the app.
 let autoloadStatus = {
-  remaining: 10,
-  total: 2,
+  remaining: process.env.MOCK_AUTOLOAD ? 10 : -1,
+  total: autoloadList.length,
   done: 0,
   current: "IDLE",
-  list: "goldhen_v2.4b17.elf,etaHEN_1.8.elf"
+  list: autoloadList.join(',')
 };
 
-const autoloadList = autoloadStatus.list.split(',');
 let simulationTicks = 0;
 
 setInterval(() => {
@@ -136,20 +139,8 @@ app.get('/version', (req, res) => {
 
 app.get('/list_payloads', (req, res) => {
   res.json({
-    payloads: [
-      "/data/pldmgr/goldhen_v2.4b17.elf",
-      "/data/pldmgr/etaHEN_1.8.elf",
-      "/data/pldmgr/kstuff.elf",
-      "/mnt/usb0/pldmgr/linux_loader.elf"
-    ],
-    meta: {
-      // payloads with no entry here = local/direct upload (no badge shown)
-      "kstuff.elf": {
-        source_name: "Community Payloads",
-        install_source: "repository",
-        install_source_detail: "https://example.com/community-payloads.json"
-      }
-    }
+    self: { id: 'pldmgr', running_version: '0.8.0', pending_version: '', firmware: FIRMWARE },
+    items, usb, payloads: [...items.map(item => item.path), ...usb],
   });
 });
 
@@ -162,7 +153,7 @@ app.get('/get_config', (req, res) => {
     AUTOLOAD_RETURN_TO_DASHBOARD: false,
     AUTOLOAD_RETURN_HOME: false,
     AUTOLOAD_ENABLED: true,
-    AUTOLOAD_LIST: "goldhen_v2.4b17.elf,etaHEN_1.8.elf",
+    AUTOLOAD_LIST: autoloadList.join(','),
     LAST_REPOSITORY_UPDATE: lastRepositoryUpdate,
     AUTO_INSTALL_APP: true,
     MULTI_SOURCES_ENABLED: true
@@ -187,7 +178,7 @@ app.get('/repository_payloads', (req, res) => {
         last_update: lastRepositoryUpdate,
         error: false,
         icons_revision: 'mock-icons-v1',
-        payloads: remoteRepository.map(p => ({ ...p, source_id: 'default', source_name: 'Official Repository' }))
+        payloads: remoteRepository.map(p => ({ ...p, ...firmwareOf(p), source_id: 'default', source_name: 'Official Repository' }))
       },
       {
         id: 'source_community',
@@ -196,7 +187,7 @@ app.get('/repository_payloads', (req, res) => {
         last_update: lastRepositoryUpdate,
         error: false,
         icons_revision: 'mock-icons-v1',
-        payloads: communityRepository.map(p => ({ ...p, source_id: 'source_community', source_name: 'Community Payloads' }))
+        payloads: communityRepository.map(p => ({ ...p, ...firmwareOf(p), source_id: 'source_community', source_name: 'Community Payloads' }))
       }
     ]
   });
@@ -214,7 +205,7 @@ app.post('/repository_refresh', (req, res) => {
         last_update: lastRepositoryUpdate,
         error: false,
         icons_revision: 'mock-icons-v1',
-        payloads: remoteRepository.map(p => ({ ...p, source_id: 'default', source_name: 'Official Repository' }))
+        payloads: remoteRepository.map(p => ({ ...p, ...firmwareOf(p), source_id: 'default', source_name: 'Official Repository' }))
       },
       {
         id: 'source_community',
@@ -223,7 +214,7 @@ app.post('/repository_refresh', (req, res) => {
         last_update: lastRepositoryUpdate,
         error: false,
         icons_revision: 'mock-icons-v1',
-        payloads: communityRepository.map(p => ({ ...p, source_id: 'source_community', source_name: 'Community Payloads' }))
+        payloads: communityRepository.map(p => ({ ...p, ...firmwareOf(p), source_id: 'source_community', source_name: 'Community Payloads' }))
       }
     ]
   });
@@ -267,6 +258,10 @@ app.post('/repository_install', (req, res) => {
   const { filename } = req.query;
   if (!filename) {
     return res.status(400).json({ ok: false, message: 'Missing filename' });
+  }
+  const entry = [...remoteRepository, ...communityRepository].find(p => p.filename === filename);
+  if (entry && firmwareOf(entry).fw === 'incompatible' && req.query.force !== '1') {
+    return res.json({ ok: false, blocked: 'incompatible', message: `${entry.name} ${entry.version} is for firmware 1.00 to 13.60, this console runs ${FIRMWARE}` });
   }
   logs.push(`[PLDMGR] Repository install requested: ${filename}`);
   res.json({ ok: true, message: `Installed ${filename}` });
@@ -318,7 +313,7 @@ app.post('/shutdown', (req, res) => {
 });
 
 // SSE for logs
-app.get('/processes_list', (req, res) => res.json([]));
+app.get('/processes_list', (req, res) => res.json(processes));
 app.get('/history_list', (req, res) => res.json([]));
 app.post('/process_kill', (req, res) => res.json({ ok: true }));
 app.get('/usb_move_check', (req, res) => res.json({
@@ -327,25 +322,24 @@ app.get('/usb_move_check', (req, res) => res.json({
 }));
 app.post('/usb_move_perform', (req, res) => res.json({ ok: true, message: 'Mock import complete' }));
 
+// Install from a GitHub release.
+app.get('/github_inspect', (req, res) => {
+  const repo = String(req.query.repo || '').replace(/^https?:\/\/github\.com\//, '').replace(/\/releases.*$/, '').replace(/\/$/, '');
+  if (!github[repo]) return res.json({ ok: false, message: `No release found for ${repo || 'this address'}` });
+  res.json({ ok: true, repo, ...github[repo] });
+});
+app.post('/github_install', (req, res) => {
+  const { repo, asset, force } = req.body || {}, release = github[repo];
+  if (!release || !release.assets.some(a => a.name === asset)) return res.json({ ok: false, message: 'This release has no such file' });
+  if (release.fw === 'incompatible' && !force) return res.json({ ok: false, incompatible: true, message: `${release.version} does not support firmware ${FIRMWARE}` });
+  res.json({ ok: true, slot: `local/${asset.replace(/\.[^.]+$/, '')}`, version: release.version });
+});
+
 // Automatic updates: in-memory fixture mirroring the native /updates_* contract.
-const updates = {
-  enabled: true, budget: 20, self_update: true, running: false, last_run: Math.floor(Date.now() / 1000), network: 'online',
-  channel: { repo: 'coenflict/ps5-payload-manager-neo', official: false, running: '0.7.1', pending: '', latest: 'v0.7.1', state: 'current', message: 'Up to date' },
-  items: [
-    { slot: 'repo/kstuff-lite@46730479', name: 'kstuff-lite', kind: 'repo', installed: 'v1.11', latest: 'v2.0', source: 'upstream',
-      upstream: 'EchoStretch/kstuff-lite', pattern: 'kstuff.elf', state: 'approval', message: 'Major version change to v2.0; approve to install',
-      autoload: true, policy: 'safe', prerelease: false, unverified: false, repo: '', asset: '', skip: '', has_previous: true, previous: 'v1.10' },
-    { slot: 'repo/etahen@46730479', name: 'etaHEN', kind: 'repo', installed: '2.5B', latest: '', source: '',
-      upstream: 'etaHEN/etaHEN', pattern: 'etaHEN-*.bin', state: 'current', message: '',
-      autoload: true, policy: 'safe', prerelease: false, unverified: false, repo: '', asset: '', skip: '', has_previous: false, previous: '' },
-    { slot: 'local/my-tool', name: 'my_tool.elf', kind: 'local', installed: '', latest: '', source: '',
-      upstream: '', pattern: '', state: 'untracked', message: 'No update source; set an upstream repository to track it',
-      autoload: false, policy: 'safe', prerelease: false, unverified: false, repo: '', asset: '', skip: '', has_previous: false, previous: '' },
-  ],
-};
 app.get('/updates_status', (req, res) => res.json(updates));
 app.post('/updates_check', (req, res) => {
-  updates.last_run = Math.floor(Date.now() / 1000);
+  updates.running = true;
+  setTimeout(() => { updates.running = false; updates.last_run = Math.floor(Date.now() / 1000); }, 4000);
   res.json({ ok: true, started: true });
 });
 app.post('/updates_settings', (req, res) => {
@@ -353,13 +347,17 @@ app.post('/updates_settings', (req, res) => {
   for (const key of ['enabled', 'budget', 'self_update']) if (key in body) updates[key] = body[key];
   for (const [slot, changes] of Object.entries(body.payloads || {})) {
     const item = updates.items.find(entry => entry.slot === slot);
-    if (item && changes) Object.assign(item, changes);
+    if (!item || !changes) continue;
+    Object.assign(item, changes);
+    if ('policy' in changes) { item.policy_explicit = changes.policy !== ''; item.policy = changes.policy || item.policy_default; }
+    if ('repo' in changes) item.pinned = changes.repo !== '';
   }
   res.send('OK');
 });
 app.post('/updates_apply', (req, res) => {
   const item = updates.items.find(entry => entry.slot === req.query.slot);
   if (!item || !item.latest) return res.status(400).json({ ok: false, message: 'No update available; check for updates first' });
+  if (item.state === 'incompatible' && req.query.force !== '1') return res.json({ ok: false, incompatible: true, message: item.message });
   item.previous = item.installed; item.has_previous = true; item.installed = item.latest; item.latest = ''; item.state = 'updated';
   res.json({ ok: true, message: `Updated ${item.previous} → ${item.installed}` });
 });

@@ -1,20 +1,6 @@
 import { createRequestScope } from './utils/requestScope'
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
-import {
-  Settings,
-  Cpu,
-  LayoutDashboard,
-  Database,
-  RefreshCw,
-  Globe,
-  Package,
-  Heart,
-  Menu,
-  Terminal,
-  X,
-  Star,
-  Trash2
-} from 'lucide-react'
+import { Cpu, Database, Heart, LayoutDashboard, ListOrdered, Menu, RefreshCw, Settings, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import './App.css'
@@ -22,23 +8,26 @@ import { apiFetch, mutationFetch, saveConfigOnExit } from './utils/mutationReque
 
 // Contexts
 import { useRepository } from './contexts/RepositoryContext'
+import { useUpdates } from './contexts/UpdatesContext'
 
 // Utilities
-import { cn, isPS5, isSystemPayload, parsePayloadName, formatSourceTag } from './utils/helpers'
+import { cn, isPS5, isSystemPayload, formatSourceTag } from './utils/helpers'
 import { slug } from './utils/versions'
-import { resolveSourceDisplayName, isOfficialSource } from './utils/payloadStatus'
+import { resolveSourceDisplayName } from './utils/payloadStatus'
 
 // UI Components
 import Toast from './components/ui/Toast'
 import Modal from './components/ui/Modal'
 import NavButton from './components/ui/NavButton'
-import PayloadButton from './components/ui/PayloadButton'
+import Button, { IconButton } from './components/ui/Button'
+import { Chip } from './components/ui/Status'
 import PayloadIcon from './components/ui/PayloadIcon'
 import PayloadName from './components/ui/PayloadName'
 import LogoIcon from './components/ui/LogoIcon'
 import ErrorBoundary from './components/ui/ErrorBoundary'
 
 // Views
+import DashboardView from './components/views/DashboardView'
 import StorageHub from './components/views/StorageHub'
 import AutoloadView from './components/views/AutoloadView'
 import SettingsView from './components/views/SettingsView'
@@ -55,7 +44,8 @@ let toastSeq = 0
 
 function App() {
   const { t } = useTranslation();
-  const { getRepoEntry, findRepoEntryById, fetchRemote, clearCache, sources } = useRepository()
+  const { tone, waiting, failed, firmware: updateFirmware } = useUpdates()
+  const { fetchRemote, clearCache, sources } = useRepository()
   const [items, setItems] = useState([])
   const [selfUpdate, setSelfUpdate] = useState(null)
   const [usbPayloads, setUsbPayloads] = useState([])
@@ -685,11 +675,14 @@ function App() {
 
   if (isOffline) {
     return (
-      <div className="min-h-screen ps5-bg text-zinc-100 font-ps5 flex flex-col items-center justify-center p-4 text-center">
-        <div className="max-w-lg p-12 bg-black/40 rounded-3xl border border-white/5">
-          <div className="text-7xl font-light text-zinc-400 mb-12 font-mono">:(</div>
-          <h1 className="text-2xl font-bold mb-4 text-zinc-300">{t("app.offline.title", "Payload Manager is not running...")}</h1>
-          <p className="text-lg text-zinc-400 leading-relaxed">{t("app.offline.message_1", "Please ensure you have loaded")} <strong>pldmgr.elf</strong> {t("app.offline.message_2", "on your PS5 before launching this application.")}</p>
+      <div className="min-h-screen bg-core text-fg flex items-center p-6 md:p-16">
+        <div className="max-w-2xl flex">
+          <span className="status-light !h-auto self-stretch" data-tone="fault" />
+          <div className="ml-6">
+            <h1 className="text-4xl md:text-5xl leading-none mb-4">{t("app.offline.title", "Payload Manager is not running...")}</h1>
+            <p className="text-xl text-dim leading-relaxed">{t("app.offline.message_1", "Please ensure you have loaded")} <strong className="text-fg">pldmgr.elf</strong> {t("app.offline.message_2", "on your PS5 before launching this application.")}</p>
+            <Button look="primary" className="mt-8" onClick={() => window.location.reload()}>{t("app.offline.retry", "Try again")}</Button>
+          </div>
         </div>
       </div>
     )
@@ -704,13 +697,26 @@ function App() {
     return <AutoloadOverlay autoReturn={config.AUTOLOAD_RETURN_TO_DASHBOARD === true && !(isPS5 && config.AUTOLOAD_RETURN_HOME === true)} status={autoloadStatus} items={items} itemsLoading={loadingPayloads} onCancel={handleAbort} onFinish={handleFinish} isPS5={isPS5} />;
   }
 
+  const attention = waiting + failed
+  const navItems = [
+    { id: 'dashboard', icon: LayoutDashboard, label: t("app.nav.dashboard", "Dashboard"), mobileLabel: t("app.nav.home_mobile", "Home") },
+    { id: 'storage', icon: Database, label: t("app.nav.storage", "Get Payloads"), mobileLabel: t("app.nav.manage_mobile", "Get") },
+    { id: 'updates', icon: RefreshCw, label: t("app.nav.updates", "Updates"), mobileLabel: t("app.nav.updates", "Updates"), badge: attention, badgeLabel: t("app.nav.updates_waiting", "Payloads that need your attention: {{total}}", { total: attention }) },
+    { id: 'autoload', icon: ListOrdered, label: t("app.nav.autoload", "Autoload"), mobileLabel: t("app.nav.auto_mobile", "Auto") },
+    { id: 'processes', icon: Cpu, label: t("app.nav.processes", "Active Processes") },
+    { id: 'settings', icon: Settings, label: t("app.nav.settings", "Settings"), mobileLabel: t("app.nav.settings", "Settings") },
+    { id: 'donate', icon: Heart, label: t("app.nav.donate", "Donate") },
+  ]
+  const activeNav = { sources: 'settings', move_from_usb: 'storage' }[view] || view
+  const firmware = updateFirmware || selfUpdate?.firmware
+
   return (
     <div className={cn(
-      "min-h-screen min-h-[100dvh] ps5-bg text-zinc-100 font-ps5 flex",
+      "min-h-screen bg-core text-fg flex",
       isPS5 ? "flex-row overflow-hidden" : "flex-col md:flex-row md:overflow-hidden"
     )}>
       {/* Toast Container */}
-      <div data-toast-container className="fixed top-4 right-4 left-4 md:top-8 md:right-8 md:left-auto md:w-[420px] z-[2000] flex flex-col space-y-3 pointer-events-none max-h-[calc(100vh-2rem)] md:max-h-[calc(100vh-4rem)] overflow-y-auto custom-scrollbar">
+      <div data-toast-container className="fixed top-4 right-4 left-4 md:top-8 md:right-8 md:left-auto md:w-[420px] z-[2000] flex flex-col space-y-3 pointer-events-none max-h-[calc(100vh-2rem)] md:max-h-[calc(100vh-4rem)] overflow-y-auto hide-scrollbar">
         {toasts.map(t => (
           <Toast key={t.id} message={t.message} type={t.type} onClose={() => removeToast(t.id)} />
         ))}
@@ -718,14 +724,12 @@ function App() {
 
       {/* Modals */}
       <Modal show={downloadModal.show} title={t("app.modals.installing.title", "Installing Payload")} onClose={() => { }}>
-        <div className="space-y-6">
-          <div className="flex justify-between items-end">
-            <span className="text-ps-blue font-black uppercase italic tracking-tighter text-2xl">{downloadModal.name}</span>
-            <span className="text-white font-bold text-xl">{downloadModal.progress}%</span>
-          </div>
-          <div className="h-4 bg-white/5 rounded-full overflow-hidden border border-white/10 p-0.5">
-            <div className="h-full bg-ps-blue rounded-full transition-all duration-500" style={{ width: `${downloadModal.progress}%` }} />
-          </div>
+        <div className="flex justify-between items-baseline mb-3">
+          <span className="font-display font-bold text-2xl text-fg min-w-0 truncate">{downloadModal.name}</span>
+          <span className="text-fg font-semibold ml-4">{downloadModal.progress}%</span>
+        </div>
+        <div className="h-2 bg-fill rounded-full overflow-hidden">
+          <div className="h-full bg-signal" style={{ width: `${downloadModal.progress}%` }} />
         </div>
       </Modal>
 
@@ -735,8 +739,8 @@ function App() {
         onClose={() => setConfirmModal({ show: false })}
         footer={
           <>
-            <button onClick={() => setConfirmModal({ show: false })} className="flex-1 px-8 py-5 rounded-2xl bg-white/5 hover:bg-white/10 text-white font-bold transition-all uppercase tracking-tight">{t("app.buttons.cancel", "Cancel")}</button>
-            <button onClick={confirmModal.onConfirm} className="flex-1 px-8 py-5 rounded-2xl bg-red-600 hover:bg-red-500 text-white font-bold transition-all uppercase tracking-tight">{t("app.buttons.confirm", "Confirm")}</button>
+            <Button onClick={() => setConfirmModal({ show: false })}>{t("app.buttons.cancel", "Cancel")}</Button>
+            <Button look="primary" onClick={confirmModal.onConfirm}>{t("app.buttons.confirm", "Confirm")}</Button>
           </>
         }
       >
@@ -748,29 +752,11 @@ function App() {
         title={t("app.modals.overwrite.title", "Upload Payload")}
         onClose={() => setUploadConflictModal({ show: false, file: null, folderName: '' })}
         footer={
-          <div className="flex flex-col sm:flex-row w-full gap-3">
-            <button
-              type="button"
-              onClick={() => setUploadConflictModal({ show: false, file: null, folderName: '' })}
-              className="flex-1 py-3 px-4 rounded-xl bg-white/5 hover:bg-white/10 text-white font-bold uppercase text-sm transition-all"
-            >
-              {t("app.buttons.cancel", "Cancel")}
-            </button>
-            <button
-              type="button"
-              onClick={() => performUpload(uploadConflictModal.file, 'replace')}
-              className="flex-1 py-3 px-4 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-black uppercase text-sm transition-all shadow-lg"
-            >
-              {t("storage_hub.conflict_replace", "Replace")}
-            </button>
-            <button
-              type="button"
-              onClick={() => performUpload(uploadConflictModal.file, 'keep_both')}
-              className="flex-1 py-3 px-4 rounded-xl bg-ps-blue hover:bg-ps-blue/80 text-white font-black uppercase text-sm transition-all shadow-lg"
-            >
-              {t("storage_hub.conflict_keep_both", "Keep both")}
-            </button>
-          </div>
+          <>
+            <Button onClick={() => setUploadConflictModal({ show: false, file: null, folderName: '' })}>{t("app.buttons.cancel", "Cancel")}</Button>
+            <Button onClick={() => performUpload(uploadConflictModal.file, 'keep_both')}>{t("storage_hub.conflict_keep_both", "Keep both")}</Button>
+            <Button look="primary" onClick={() => performUpload(uploadConflictModal.file, 'replace')}>{t("storage_hub.conflict_replace", "Replace")}</Button>
+          </>
         }
       >
         <p>
@@ -782,71 +768,49 @@ function App() {
         </p>
       </Modal>
 
-      <aside className={cn(
-        "flex-col bg-black/40 border-r border-white/5 transition-all duration-500 z-[100] h-screen",
-        isPS5 ? "flex" : "hidden md:flex",
-        sidebarExpanded ? "w-80" : "w-24"
-      )}>
-        <div className="p-6 flex flex-col h-full">
-          <div className="flex items-center mb-12 h-10">
-            <button
-              onClick={() => setSidebarExpanded(!sidebarExpanded)}
-              className="p-3 bg-white/5 hover:bg-ps-blue hover:text-white rounded-xl transition-all mr-4 shrink-0"
-            >
-              <Menu className="w-6 h-6" />
-            </button>
-            <div className={cn("flex items-center space-x-3 transition-all duration-500", sidebarExpanded ? "opacity-100 scale-100" : "opacity-0 scale-90 absolute pointer-events-none")}>
-              <div className="p-2 neo-logo-tile rounded-xl">
-                <LogoIcon className="w-6 h-6 text-white" />
-              </div>
-              <span className="text-2xl font-bold tracking-tight text-white">PLDMGR</span>
-              <span className="text-xs font-black uppercase tracking-widest text-ps-blue bg-ps-blue/15 px-2 py-0.5 rounded-md">Neo</span>
+      {/* Side rail: the console's white plate, with the status light along its edge */}
+      <aside className={cn("bg-shell text-ink flex-col h-screen shrink-0 px-4 py-5", isPS5 ? "flex" : "hidden md:flex", sidebarExpanded ? "w-64" : "w-20 px-3")}>
+        <div className={cn("flex items-center h-12 mb-8", sidebarExpanded ? "justify-between" : "justify-center")}>
+          {sidebarExpanded && (
+            <div className="flex items-center min-w-0">
+              <span className="p-2 neo-logo-tile rounded-control shrink-0"><LogoIcon className="w-6 h-6 text-white" /></span>
+              <span className="ml-3 font-display font-bold text-2xl leading-none truncate">Neo</span>
             </div>
-          </div>
-
-          <nav className="flex-1 space-y-2">
-            <NavButton sidebar sidebarExpanded={sidebarExpanded} active={view === 'dashboard'} onClick={() => navigate('dashboard')} icon={LayoutDashboard} label={t("app.nav.dashboard", "Dashboard")} />
-            <NavButton sidebar sidebarExpanded={sidebarExpanded} active={view === 'storage'} onClick={() => navigate('storage')} icon={Database} label={t("app.nav.storage", "Get Payloads")} />
-            <NavButton sidebar sidebarExpanded={sidebarExpanded} active={view === 'autoload'} onClick={() => navigate('autoload')} icon={RefreshCw} label={t("app.nav.autoload", "Autoload")} />
-            <NavButton sidebar sidebarExpanded={sidebarExpanded} active={view === 'processes'} onClick={() => navigate('processes')} icon={Cpu} label={t("app.nav.processes", "Active Processes")} />
-            <NavButton sidebar sidebarExpanded={sidebarExpanded} active={view === 'settings'} onClick={() => navigate('settings')} icon={Settings} label={t("app.nav.settings", "Settings")} />
-          </nav>
-
-          <div className="pt-6 border-t border-white/5">
-            <NavButton
-              sidebar
-              sidebarExpanded={sidebarExpanded}
-              active={view === 'donate'}
-              onClick={() => navigate('donate')}
-              icon={Heart}
-              label={t("app.nav.donate", "Donate")}
-              className={view === 'donate' ? "bg-red-600" : "text-red-500 hover:bg-red-600/10"}
-              isDonate
-            />
-          </div>
+          )}
+          <button
+            onClick={() => setSidebarExpanded(!sidebarExpanded)}
+            aria-expanded={sidebarExpanded}
+            aria-label={t("app.nav.toggle_menu", "Show or hide menu labels")}
+            className="w-12 h-12 flex items-center justify-center rounded-control hover:bg-white shrink-0"
+          >
+            <Menu className="w-6 h-6" />
+          </button>
         </div>
+        <nav className="flex-1 space-y-1.5 overflow-y-auto hide-scrollbar -m-1 p-1">
+          {navItems.map(item => (
+            <NavButton key={item.id} rail expanded={sidebarExpanded} active={activeNav === item.id} onClick={() => navigate(item.id)} {...item} />
+          ))}
+        </nav>
+        {sidebarExpanded && (
+          <dl className="mt-4 px-4 text-base leading-snug text-[#46506F] grid grid-cols-[auto_1fr] gap-x-3">
+            {firmware && <><dt>{t("app.nav.firmware", "Firmware")}</dt><dd className="text-ink font-semibold text-right">{firmware}</dd></>}
+            {selfUpdate?.running_version && <><dt>{t("app.nav.version", "Version")}</dt><dd className="text-ink font-semibold text-right truncate">{selfUpdate.running_version}</dd></>}
+          </dl>
+        )}
       </aside>
+      <div className={cn("seam seam-v h-screen", isPS5 ? "" : "hidden md:block")} data-tone={tone} aria-hidden="true" />
 
-      {/* MOBILE BOTTOM NAV */}
-      <nav className={cn(
-        "fixed bottom-0 inset-x-0 z-[100] bg-black/80 border-t border-white/5 h-[calc(5rem+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] flex items-center overflow-x-auto hide-scrollbar",
-        isPS5 ? "hidden" : "md:hidden"
-      )}>
-        <NavButton active={view === 'dashboard'} onClick={() => navigate('dashboard')} icon={LayoutDashboard} label={t("app.nav.dashboard", "Dashboard")} mobileLabel={t("app.nav.home_mobile", "Home")} />
-        <NavButton showSeparator active={view === 'storage'} onClick={() => navigate('storage')} icon={Database} label={t("app.nav.storage", "Get Payloads")} mobileLabel={t("app.nav.manage_mobile", "Get")} />
-        <NavButton showSeparator active={view === 'autoload'} onClick={() => navigate('autoload')} icon={RefreshCw} label={t("app.nav.autoload", "Autoload")} mobileLabel={t("app.nav.auto_mobile", "Auto")} />
-        <NavButton showSeparator active={view === 'processes'} onClick={() => navigate('processes')} icon={Cpu} label={t("app.nav.processes", "Active Processes")} mobileLabel={t("app.nav.processes_mobile", "Processes")} />
-        <NavButton showSeparator active={view === 'settings'} onClick={() => navigate('settings')} icon={Settings} label={t("app.nav.settings", "Settings")} mobileLabel={t("app.nav.settings", "Settings")} />
-        <NavButton
-          showSeparator
-          active={view === 'donate'}
-          onClick={() => navigate('donate')}
-          icon={Heart}
-          label={t("app.nav.donate", "Donate")}
-          mobileLabel={t("app.nav.donate", "Donate")}
-          isDonate
-        />
-      </nav>
+      {/* Phone: the same plate and light along the bottom */}
+      {!isPS5 && (
+        <div className="fixed bottom-0 inset-x-0 z-[100] md:hidden">
+          <div className="seam seam-h" data-tone={tone} aria-hidden="true" />
+          <nav className="bg-shell flex items-center px-1.5 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))]">
+            {navItems.filter(item => item.mobileLabel).map(({ mobileLabel, ...item }) => (
+              <NavButton key={item.id} active={activeNav === item.id || (item.id === 'settings' && ['processes', 'donate'].includes(activeNav))} onClick={() => navigate(item.id)} {...item} label={mobileLabel} />
+            ))}
+          </nav>
+        </div>
+      )}
 
       {/* MAIN CONTENT AREA */}
       <div className={cn(
@@ -854,209 +818,36 @@ function App() {
         isPS5 ? "h-screen flex-1 min-h-0" : "md:h-screen md:flex-1 md:min-h-0"
       )}>
         <main ref={mainRef} className={cn(
-          "custom-scrollbar max-w-[1800px] mx-auto w-full min-w-0 flex flex-col",
+          "max-w-[1800px] mx-auto w-full min-w-0 flex flex-col",
           view === 'autoload'
             ? (isPS5
                 ? "pt-8 px-12 pb-6 flex-1 min-h-0 overflow-hidden"
-                : "pt-6 px-6 pb-24 md:pt-8 md:px-12 md:pb-6 md:flex-1 md:min-h-0 md:overflow-hidden")
+                : "pt-6 px-5 pb-28 md:pt-8 md:px-12 md:pb-6 md:flex-1 md:min-h-0 md:overflow-hidden")
             : (isPS5
-                ? "pt-16 px-16 pb-12 flex-1 overflow-y-auto"
-                : "pt-6 px-6 pb-36 md:pt-16 md:px-16 md:pb-12 md:flex-1 md:overflow-y-auto")
+                ? "pt-12 px-12 pb-12 flex-1 overflow-y-auto"
+                : "pt-6 px-5 pb-32 md:pt-12 md:px-12 md:pb-12 md:flex-1 md:overflow-y-auto")
         )}>
           <ErrorBoundary title={t("app.error.view_error", "View Render Error")} canDismiss>
-          {view === 'dashboard' && (() => {
-            const itemMap = new Map()
-            for (const d of dashboardItems) {
-              if (d && d.key) itemMap.set(d.key, d)
-            }
-            const activeFavoriteItems = favoritePayloads
-              .map(k => itemMap.get(k))
-              .filter(Boolean)
-            const activeFavoriteKeys = new Set(activeFavoriteItems.map(d => d.key))
-            const unfavorited = dashboardItems.filter(d => !activeFavoriteKeys.has(d.key))
-            
-            // Extract translations to variables for i18next-parser compatibility
-            const txtFavorites = t("app.dashboard.favorites", "Favorites")
-            const txtOthers = t("app.dashboard.others", "Others")
-
-            const gridCols = cn(
-              "grid gap-4 md:gap-6 transition-all",
-              isPS5 ? "grid-cols-3 xl:grid-cols-4" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
-            )
-            const makeCard = (item) => {
-              if (!item) return null
-              const itemObj = (typeof item === 'string')
-                ? (itemMap.get(item) || {
-                    key: item,
-                    slot: item,
-                    path: item,
-                    filename: item.split('/').pop(),
-                    name: item.split('/').pop(),
-                    kind: 'local',
-                    isUsb: item.startsWith('/mnt/usb'),
-                  })
-                : item
-
-              const isUsb = Boolean(itemObj.isUsb)
-              let displayName = itemObj.name || itemObj.filename || ''
-              let version = itemObj.version || null
-              let author = null
-              let icon = null
-              let sourceName = null
-              let repositoryName = null
-
-              if (isUsb) {
-                const parsed = parsePayloadName(itemObj.filename)
-                displayName = parsed.displayName
-                version = parsed.version
-              } else if (itemObj.kind === 'local') {
-                const parsed = parsePayloadName(itemObj.filename)
-                displayName = parsed.displayName
-                version = itemObj.version || parsed.version
-                sourceName = t("app.dashboard.other_source_badge", "Other Source")
-              } else {
-                const repoMeta = getRepoEntry(itemObj.source_url, itemObj.id) || findRepoEntryById(itemObj.id)
-                displayName = repoMeta?.name || itemObj.name || itemObj.id || itemObj.filename
-                version = itemObj.version || repoMeta?.version || null
-                author = repoMeta?.author || itemObj.author || null
-                icon = repoMeta?.icon || null
-                repositoryName = itemObj.source_name || repoMeta?.source_name || null
-                const isOfficial = isOfficialSource(repositoryName, itemObj.source_url || repoMeta?.source_url)
-                if (!isOfficial && (itemObj.hasDuplicateId || config.MULTI_SOURCES_ENABLED)) {
-                  sourceName = repositoryName
-                }
-              }
-
-              const pathProp = itemObj.isUsb ? itemObj.path : (itemObj.path || itemObj.filename || itemObj.slot || '')
-              const slotOrKey = itemObj.slot || itemObj.key || itemObj.path || ''
-              const favIndex = favoritePayloads.indexOf(itemObj.key)
-              const isFavorite = favIndex !== -1
-
-              return (
-                <PayloadButton
-                  key={itemObj.key || slotOrKey}
-                  path={pathProp}
-                  itemKey={itemObj.key}
-                  onClick={() => {
-                    if (isManageMode) {
-                      if (!isUsb) handleDelete(itemObj.slot || slotOrKey, displayName)
-                      return
-                    }
-                    if (isFavoriteEditMode) toggleFavorite(itemObj.key)
-                    else loadPayload(itemObj.isUsb ? itemObj.path : (itemObj.slot || slotOrKey), {
-                      name: displayName, path: pathProp, version, icon,
-                      sourceName,
-                    })
-                  }}
-                  onDelete={() => handleDelete(itemObj.slot || slotOrKey, displayName)}
-                  isLoading={loading && activeLoadingPayload?.key === (itemObj.isUsb ? itemObj.path : (itemObj.slot || slotOrKey))}
-                  sourceName={sourceName}
-                  version={version}
-                  icon={icon}
-                  showIcon={config.SHOW_DASHBOARD_ICONS !== false}
-                  author={author}
-                  displayName={displayName}
-                  isFavorite={isFavorite}
-                  isLaunched={launchHistory.includes(itemObj.key) || launchHistory.includes(itemObj.path)}
-                  isEditMode={isFavoriteEditMode}
-                  isManageMode={isManageMode}
-                  onMoveFavorite={(dir) => moveFavorite(itemObj.key, dir)}
-                  canMoveLeft={isFavorite && favIndex > 0}
-                  canMoveRight={isFavorite && favIndex < favoritePayloads.length - 1}
-                />
-              )
-            }
-            return (
-              <div className={cn(
-                "space-y-8 md:space-y-12 transition-all",
-                isFavoriteEditMode ? "-m-4 md:-m-6 p-4 md:p-6 border-2 border-yellow-400/50 bg-yellow-400/5 rounded-ps-2xl" :
-                isManageMode ? "-m-4 md:-m-6 p-4 md:p-6 border-2 border-red-500/50 bg-red-500/5 rounded-ps-2xl" : ""
-              )}>
-                <div className="flex items-center justify-between">
-                  <h2 className={cn(
-                    "text-4xl font-extrabold tracking-tight",
-                    isFavoriteEditMode ? "text-yellow-400" : isManageMode ? "text-red-500" : "text-white"
-                  )}>
-                    {isFavoriteEditMode ? (
-                      t("app.dashboard.editFavorites", "Edit Favorites")
-                    ) : isManageMode ? (
-                      t("app.dashboard.removePayload", "Remove Payload")
-                    ) : (
-                      <>{t("app.dashboard.title_1", "Launch")} <span className="text-ps-blue">{t("app.dashboard.title_2", "Payload")}</span></>
-                    )}
-                  </h2>
-                  <div className="flex items-center space-x-3">
-                    <button
-                      onClick={() => { setIsManageMode(!isManageMode); setIsFavoriteEditMode(false); }}
-                      className={cn(
-                        "p-3 rounded-full transition-colors flex items-center justify-center",
-                        isManageMode ? "bg-red-600/20 text-red-500" : "bg-white/5 text-zinc-400 hover:text-white hover:bg-white/10"
-                      )}
-                      title={t("app.dashboard.removePayload", "Remove Payload")}
-                    >
-                      <Trash2 className={cn("w-6 h-6", isManageMode && "text-red-500")} />
-                    </button>
-                    <button
-                      onClick={() => { setIsFavoriteEditMode(!isFavoriteEditMode); setIsManageMode(false); }}
-                      className={cn(
-                        "p-3 rounded-full transition-colors flex items-center justify-center",
-                        isFavoriteEditMode ? "bg-yellow-400/20 text-yellow-400" : "bg-white/5 text-zinc-400 hover:text-white hover:bg-white/10"
-                      )}
-                      title={t("app.dashboard.editFavorites", "Edit Favorites")}
-                    >
-                      <Star className={cn("w-6 h-6", isFavoriteEditMode && "fill-yellow-400")} />
-                    </button>
-                  </div>
-                </div>
-                {loadingPayloads ? (
-                  <div className={gridCols}>
-                    {Array.from({ length: 4 }).map((_, i) => (
-                      <div key={i} className="glass-card p-6 rounded-ps-xl flex flex-col space-y-2 border-white/5">
-                        <div className="h-7 w-40 bg-white/5 rounded-lg" />
-                        <div className="h-3 w-20 bg-white/5 rounded-md opacity-50" />
-                      </div>
-                    ))}
-                  </div>
-                ) : dashboardItems.length === 0 ? (
-                  <div className={gridCols}>
-                    <div className="col-span-full py-20 border-2 border-dashed border-white/5 rounded-ps-xl flex flex-col items-center justify-center space-y-6 bg-white/[0.01]">
-                      <Package className="w-16 h-16 text-white/10" />
-                      <div className="text-center">
-                        <p className="text-white font-extrabold tracking-tight text-2xl">{t("app.dashboard.empty.title", "Empty Library")}</p>
-                        <p className="text-zinc-500 font-medium">{t("app.dashboard.empty.message", "Add payloads from the Cloud Hub to get started.")}</p>
-                      </div>
-                      <button onClick={() => { setStorageScrollTarget('cloud-repository'); navigate('storage'); }} className="px-8 py-3 bg-ps-blue text-white rounded-xl font-bold tracking-tight">{t("app.dashboard.empty.button", "Open Repository")}</button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-8 md:space-y-12">
-                    {activeFavoriteItems.length > 0 && (
-                      <div className="space-y-4">
-                        <div className="flex items-center gap-3">
-                          <Star className="w-5 h-5 text-yellow-400 fill-yellow-400" />
-                          <span className="text-sm font-bold tracking-widest uppercase text-yellow-400">{txtFavorites}</span>
-                        </div>
-                        <div className={gridCols}>
-                          {activeFavoriteItems.map(makeCard)}
-                        </div>
-                        <div className="border-t border-white/5 pt-8">
-                          <p className="text-sm font-bold tracking-widest uppercase text-zinc-500 mb-4">{txtOthers}</p>
-                          <div className={gridCols}>
-                            {unfavorited.map(makeCard)}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                    {activeFavoriteItems.length === 0 && (
-                      <div className={gridCols}>
-                        {dashboardItems.map(makeCard)}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )
-          })()}
+          {view === 'dashboard' && (
+            <DashboardView
+              items={dashboardItems}
+              loading={loadingPayloads}
+              config={config}
+              favorites={favoritePayloads}
+              onToggleFavorite={toggleFavorite}
+              onMoveFavorite={moveFavorite}
+              launchHistory={launchHistory}
+              launchingKey={loading ? activeLoadingPayload?.key : null}
+              onLaunch={loadPayload}
+              onDelete={handleDelete}
+              isFavoriteEditMode={isFavoriteEditMode}
+              setIsFavoriteEditMode={setIsFavoriteEditMode}
+              isManageMode={isManageMode}
+              setIsManageMode={setIsManageMode}
+              onNavigate={navigate}
+              onOpenCatalog={() => { setStorageScrollTarget('cloud-repository'); navigate('storage') }}
+            />
+          )}
 
           {view === 'storage' && (
             <StorageHub
@@ -1157,55 +948,38 @@ function App() {
       </div>
 
       {loading && (
-        <div className="fixed inset-0 bg-ps-black/95 z-[9999] flex flex-col items-center justify-center px-6 py-10" role="status" aria-live="polite">
-          <div className="w-full max-w-xl flex flex-col items-center text-center space-y-6">
+        <div className="fixed inset-0 bg-core z-[9999] flex items-center justify-center px-6" role="status" aria-live="polite">
+          <div className="w-full max-w-2xl flex items-center">
+            <span className="status-light !w-1.5 !h-auto self-stretch" data-tone="working" />
             <PayloadIcon
               icon={activeLoadingPayload?.icon}
               name={activeLoadingPayload?.path?.split('/').pop() || activeLoadingPayload?.name}
-              className="w-24 h-24 md:w-28 md:h-28 text-4xl shadow-lg"
+              className="ml-8 w-24 h-24 md:w-32 md:h-32"
             />
-            <div className="w-full space-y-4">
+            <div className="ml-6 md:ml-8 min-w-0 flex-1">
+              <p className="text-lg text-light font-semibold mb-1">{t("app.loading.title", "Launching...")}</p>
               <PayloadName
                 path={activeLoadingPayload?.path}
                 displayName={activeLoadingPayload?.name || t("app.loading.title", "Launching...")}
                 version={activeLoadingPayload?.version}
-                hideVersion hideIcon centered
-                className="text-white text-2xl md:text-4xl leading-snug"
+                hideVersion hideIcon
+                className="font-display text-3xl md:text-5xl leading-tight"
               />
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                {activeLoadingPayload?.version && (
-                  <span className="text-sm text-zinc-400 font-bold bg-white/10 px-3 py-1 rounded-lg">
-                    {activeLoadingPayload.version}
-                  </span>
-                )}
-                {activeLoadingPayload?.sourceName && (
-                  <span className="inline-flex items-center gap-2 text-sm text-zinc-400 font-medium bg-white/10 px-3 py-1 rounded-lg max-w-full" title={activeLoadingPayload.sourceName}>
-                    <Globe className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{formatSourceTag(activeLoadingPayload.sourceName)}</span>
-                  </span>
-                )}
+              <div className="flex flex-wrap gap-2 mt-3">
+                {activeLoadingPayload?.version && <Chip>{activeLoadingPayload.version}</Chip>}
+                {activeLoadingPayload?.sourceName && <Chip title={activeLoadingPayload.sourceName}>{formatSourceTag(activeLoadingPayload.sourceName)}</Chip>}
               </div>
             </div>
-            <div className="ps5-robust-spinner !w-10 !h-10 !border-4" />
-            <p className="text-sm text-ps-blue font-medium tracking-wide">{t("app.loading.subtitle", "LAUNCHING PAYLOAD...")}</p>
           </div>
         </div>
       )}
       {showLogs && (
-        <div className="fixed inset-0 z-[9999] bg-[#08080a] flex flex-col animate-in fade-in duration-300">
-          <div className="p-6 md:p-8 border-b border-white/10 flex items-center justify-between bg-[#08080a]/95 backdrop-blur-xl sticky top-0 z-10">
-            <div className="flex items-center space-x-4">
-              <Terminal className="w-8 h-8 text-ps-blue" />
-              <h3 className="text-3xl font-black text-white uppercase italic tracking-tighter">{t("app.logs.title", "Logs")}</h3>
-            </div>
-            <button
-              onClick={() => setShowLogs(false)}
-              className="p-4 rounded-2xl bg-white/5 hover:bg-red-600 hover:text-white transition-all border border-white/10 group"
-            >
-              <X className="w-8 h-8 transition-transform group-hover:rotate-90" />
-            </button>
+        <div className="fixed inset-0 z-[9999] bg-core flex flex-col">
+          <div className="on-plate flex items-center justify-between px-6 py-4 md:px-8 shrink-0">
+            <h3 className="text-3xl leading-none">{t("app.logs.title", "Logs")}</h3>
+            <IconButton icon={X} label={t("app.logs.close", "Close logs")} onClick={() => setShowLogs(false)} />
           </div>
-          <div className="flex-1 overflow-hidden bg-black/20">
+          <div className="flex-1 overflow-hidden">
             <LogViewer logs={logs} />
           </div>
         </div>
