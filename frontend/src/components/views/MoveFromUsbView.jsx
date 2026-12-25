@@ -3,7 +3,6 @@ import React, { useState, useEffect, useCallback } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import Button from '../ui/Button'
 import Status from '../ui/Status'
-import Toggle from '../ui/Toggle'
 import { PageHeader, SettingRow } from '../ui/Page'
 
 const MoveFromUsbView = ({ path, onBack, onComplete, addToast }) => {
@@ -66,12 +65,12 @@ const MoveFromUsbView = ({ path, onBack, onComplete, addToast }) => {
   const removeRow = (
     <SettingRow title={t("move_usb.remove_title", "Remove the file from the USB drive afterwards")}
       description={t("move_usb.remove_desc", "Off: the USB drive keeps its copy.")}
-      control={<Toggle value={removeOriginal} onChange={setRemoveOriginal} label={t("move_usb.remove_title", "Remove the file from the USB drive afterwards")} />} />
+      toggle={{ value: removeOriginal, onChange: setRemoveOriginal }} />
   )
 
   return (
     <div className="w-full max-w-4xl min-w-0">
-      <PageHeader title={t("move_usb.title", "Import from USB")} onBack={onBack} backLabel={t("move_usb.back_btn", "Back to Get Payloads")}>
+      <PageHeader title={t("move_usb.title", "Import from USB")} onBack={onBack} backLabel={t("move_usb.back_btn", "Back to Get payloads")}>
         <span className="break-all">{path}</span>
       </PageHeader>
 
@@ -97,7 +96,7 @@ const MoveFromUsbView = ({ path, onBack, onComplete, addToast }) => {
           <p className="mt-2 text-lg leading-snug text-dim max-w-[65ch] break-words">
             {t("move_usb.same_exists_desc", "A payload with the same name and content (SHA256: {{sha}}...) is already in your internal library. No action is needed.", { sha: details?.sha256?.substring(0, 12) })}
           </p>
-          <Button look="primary" className="mt-5" onClick={onBack}>{t("move_usb.back_btn", "Back to Get Payloads")}</Button>
+          <Button look="primary" className="mt-5" onClick={onBack}>{t("move_usb.back_btn", "Back to Get payloads")}</Button>
         </div>
       )}
 

@@ -98,7 +98,9 @@ Open **Updates**. Each installed payload has a policy:
 
 Kernel payloads such as kstuff, etaHEN and Linux loaders default to *Notify
 only*, because a build that doesn't match your firmware can panic the console.
-A policy you saved yourself is always kept.
+A policy you choose yourself is always kept. One exception, once: Neo 0.7 saved
+*Safe* for a payload whenever you changed any of its settings, so an old *Safe*
+counts as "not chosen" and kernel payloads go back to *Notify only*.
 
 ### Firmware support
 
@@ -146,11 +148,13 @@ the ELF and let it follow that repository), and Neo keeps you on that line.
 - **Restore.** *Restore vX* swaps the previous version back in. The version you
   restored away from is skipped until you click *Allow again* or a newer
   version appears.
+- **Only the right file.** If a release has no file with your payload's name,
+  Neo may suggest the closest one, but installs it only after you approve it.
 - **Every way of installing is covered.** Updates from the Updates page, from
-  Get Payloads and through the [Payload API](PAYLOAD_API.md) all keep the
-  replaced version and are watched by the crash check at the next start. The
-  Payload API can't install something these rules hold back; it answers with
-  the error `held`.
+  Get payloads, through the [Payload API](PAYLOAD_API.md), and files you upload
+  or import from USB all keep the replaced version and are watched by the crash
+  check at the next start. The Payload API can't install something these rules
+  hold back, and can't update a payload that follows its own repository.
 
 ## Payload Manager self-updates
 

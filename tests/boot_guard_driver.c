@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <pthread.h>
 #include "boot_guard.h"
 #include "config.h"
 #include "json_helpers.h"
@@ -18,7 +19,7 @@ static long boot;
 long boot_guard_boot_time(void) { return boot; }
 void pldmgr_log(const char *fmt, ...) { (void)fmt; }
 void pldmgr_notify(const char *fmt, ...) { (void)fmt; }
-int updater_skip_version(const char *slot, const char *version) { printf("skip:%s|%s ", slot, version); return 0; }
+int updater_skip_version(const char *slot, const char *version, const char *sha256) { (void)sha256; printf("skip:%s|%s ", slot, version); return 0; }
 int pldmgr_autoload_update_config_entry(const char *a, const char *b) { (void)a; (void)b; return 0; }
 
 /* install <slot> <version>: what every install path does. "plain" skips the guard. */
@@ -36,6 +37,8 @@ static void install(const char *slot, const char *version, int guarded) {
     free(meta);
 }
 
+static void *launch(void *slot) { boot_guard_launching(slot); return NULL; }
+
 /* <boot> <action> [argument...], left to right within one process. */
 int main(int argc, char **argv) {
     CHECK(argc > 2 && !ensure_dir_recursive(PAYLOADS_STORAGE_DIR "/local"));
@@ -46,6 +49,18 @@ int main(int argc, char **argv) {
         else if (!strcmp(action, "takeover")) printf("rolled:%d ", boot_guard_evaluate(1));
         else if (!strcmp(action, "install")) { install(argv[i + 1], argv[i + 2], 1); i += 2; }
         else if (!strcmp(action, "plain")) { install(argv[i + 1], argv[i + 2], 0); i += 2; }
+        else if (!strcmp(action, "race")) { /* autoload reaches the slot between the commit and its guard record */
+            pthread_t thread;
+            CHECK(!slot_install_lock());
+            install(argv[i + 1], argv[i + 2], 0);
+            CHECK(!pthread_create(&thread, NULL, launch, argv[i + 1]));
+            usleep(100000);
+            boot_guard_updated(argv[i + 1], argv[i + 2]);
+            slot_install_unlock();
+            CHECK(!pthread_join(thread, NULL));
+            i += 2;
+        }
+        else if (!strcmp(action, "rename")) { boot_guard_renamed(argv[i + 1], argv[i + 2], argv[i + 3]); i += 3; }
         else if (!strcmp(action, "restore")) CHECK(!slot_restore_previous(argv[++i], NULL));
         else if (!strcmp(action, "launch")) boot_guard_launching(argv[++i]);
         else if (!strcmp(action, "done")) boot_guard_sequence_done();

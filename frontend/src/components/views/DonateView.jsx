@@ -14,11 +14,11 @@ const DonateView = () => {
         {t('donate.text', 'Neo is built on PS5 Payload Manager, which PLK made and gives away for free. Donations go to PLK, not to Neo.')}
       </PageHeader>
       {isPS5 ? (
-        <div className="panel p-8 inline-flex items-center max-w-full">
+        <div className="panel p-8 flex items-center">
           <div className="bg-white p-5 rounded-control shrink-0"><QRCodeSVG value={donateUrl} size={280} level="H" /></div>
-          <div className="ml-8 min-w-0">
-            <p className="font-display font-bold text-2xl leading-tight text-fg">{t('donate.scan', 'Scan the code with your phone')}</p>
-            <p className="mt-2 text-lg leading-snug text-dim max-w-[36ch]">{t('donate.scan_text', 'It opens the page with every way to donate, on GitHub.')}</p>
+          <div className="ml-10 min-w-0">
+            <p className="font-display font-bold text-4xl leading-tight text-fg">{t('donate.scan', 'Scan the code with your phone')}</p>
+            <p className="mt-3 text-xl leading-snug text-dim max-w-[44ch]">{t('donate.scan_text', 'It opens the page with every way to donate, on GitHub.')}</p>
           </div>
         </div>
       ) : (

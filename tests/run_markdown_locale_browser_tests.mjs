@@ -237,14 +237,14 @@ try {
     await rpc('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }, sessionId)
     // External link confirmation is still owned by the actual detail panel.
     await evaluate(`document.querySelector('.markdown-body a[href="https://example.com/docs"]').click()`)
-    await eventually(() => evaluate('document.body.textContent.includes("Open External Link")'), 'external link confirmation absent')
-    assert.deepEqual(await evaluate(`(() => {const a=[...document.querySelectorAll('a')].find(a=>a.textContent.trim()==='Open Link');return {href:a.getAttribute('href'),target:a.target,rel:a.rel}})()`), { href: 'https://example.com/docs', target: '_blank', rel: 'noopener noreferrer' })
+    await eventually(() => evaluate('document.body.textContent.includes("Open external link")'), 'external link confirmation absent')
+    assert.deepEqual(await evaluate(`(() => {const a=[...document.querySelectorAll('a')].find(a=>a.textContent.trim()==='Open link');return {href:a.getAttribute('href'),target:a.target,rel:a.rel}})()`), { href: 'https://example.com/docs', target: '_blank', rel: 'noopener noreferrer' })
     await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Cancel').click()`)
-    await eventually(() => evaluate('!document.body.textContent.includes("Open External Link")'), 'cancel did not restore details')
+    await eventually(() => evaluate('!document.body.textContent.includes("Open external link")'), 'cancel did not restore details')
     await evaluate(`document.querySelector('summary').click()`)
     await eventually(() => evaluate(`!!document.querySelector('.markdown-body a[href="#section"]')`), 'GitHub release notes did not reopen')
     await evaluate(`document.querySelector('.markdown-body a[href="#section"]').click()`)
-    assert.equal(await evaluate('document.body.textContent.includes("Open External Link")'), false)
+    assert.equal(await evaluate('document.body.textContent.includes("Open external link")'), false)
     // Real release details load only the catalog version, expand/collapse and retain link safety.
     const catalogPayload = {name:'Release Fixture',filename:'release.elf',version:'1.7beta5-fix1',source:'https://github.com/fixture/payload/releases',source_direct:'https://github.com/fixture/payload/releases/download/1.7beta5-fix1/release.elf',details_url:'/__readme'}
     await evaluate(`window.setFixturePayload(${JSON.stringify(catalogPayload)})`)
@@ -258,7 +258,7 @@ try {
     assert.equal(await evaluate(`document.querySelector('details script')`), null)
     assert.equal(await evaluate(`window.__xss`), undefined)
     await evaluate(`document.querySelector('details .markdown-body a').click()`)
-    await eventually(() => evaluate(`document.body.textContent.includes('Open External Link')`), 'release link bypassed confirmation')
+    await eventually(() => evaluate(`document.body.textContent.includes('Open external link')`), 'release link bypassed confirmation')
     await evaluate(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='Cancel').click()`)
     await evaluate(`document.querySelector('summary').click()`)
     await eventually(() => evaluate(`document.querySelector('details').open === false`), 'release details did not collapse')

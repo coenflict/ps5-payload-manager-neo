@@ -5,12 +5,13 @@ import { cn } from '../../utils/helpers'
 const LOOKS = {
   primary: 'bg-signal border-signal text-white',
   secondary: 'bg-fill border-transparent text-fg',
+  destroy: 'bg-[#B3202A] border-[#B3202A] text-white',
   danger: 'bg-transparent border-line text-fault',
   quiet: 'bg-transparent border-transparent text-dim',
 }
 
 // Hover and focus come from `.plate`: the control turns into a white plate with ink on it.
-const Button = ({ look = 'secondary', icon: _Icon, busy, small, className, children, disabled, ...props }) => (
+const Button = ({ look = 'secondary', icon: _Icon, busy, small, className, labelClassName, children, disabled, ...props }) => (
   <button
     type="button"
     disabled={disabled || busy}
@@ -22,7 +23,7 @@ const Button = ({ look = 'secondary', icon: _Icon, busy, small, className, child
     {...props}
   >
     {(busy || _Icon) && (busy ? <Loader2 className="w-5 h-5 shrink-0 animate-spin" /> : <_Icon className="w-5 h-5 shrink-0" />)}
-    {children && <span className={cn('min-w-0', (busy || _Icon) && 'ml-2.5')}>{children}</span>}
+    {children && <span className={cn('min-w-0', (busy || _Icon) && 'ml-2.5', labelClassName)}>{children}</span>}
   </button>
 )
 

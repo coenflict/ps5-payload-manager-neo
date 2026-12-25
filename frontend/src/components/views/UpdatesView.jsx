@@ -12,7 +12,6 @@ import Button from '../ui/Button'
 import Choice from '../ui/Choice'
 import { EmptyState, PageHeader, Section, SettingRow } from '../ui/Page'
 import Status from '../ui/Status'
-import Toggle from '../ui/Toggle'
 import { QuietItem, WaitingItem } from './UpdateItem'
 
 const BUDGETS = [10, 20, 40, 60]
@@ -77,7 +76,7 @@ const UpdatesView = ({ onNavigate, addToast, showConfirm }) => {
         <p className="mt-3">{t('updates.force_warning', 'It may not start, and it can crash the console. You can restore the version you have now afterwards.')}</p>
       </>,
       () => runAction(item, '/updates_apply', '&force=1'),
-      t('updates.install_anyway', 'Install {{version}} anyway', { version: item.latest }))
+      t('updates.install_anyway', 'Install {{version}} anyway', { version: item.latest }), true)
   }
 
   const actions = {
@@ -146,7 +145,7 @@ const UpdatesView = ({ onNavigate, addToast, showConfirm }) => {
           {items.length === 0 ? (
             <div className="mb-10">
               <EmptyState icon={Package} title={t('updates.empty', 'No payloads installed yet')}
-                action={<Button look="primary" onClick={() => onNavigate('storage')}>{t('app.nav.storage', 'Get Payloads')}</Button>}>
+                action={<Button look="primary" onClick={() => onNavigate('storage')}>{t('app.nav.storage', 'Get payloads')}</Button>}>
                 {t('updates.empty_hint', 'Payloads you install show up here, with their updates.')}
               </EmptyState>
             </div>
@@ -174,7 +173,7 @@ const UpdatesView = ({ onNavigate, addToast, showConfirm }) => {
             <div className="panel">
               <SettingRow title={t('updates.enabled_title', 'Update payloads at startup')}
                 description={t('updates.enabled_desc', 'Autoload payloads are updated just before they start. Without network, or when something goes wrong, the installed version starts.')}
-                control={<Toggle label={t('updates.enabled_title', 'Update payloads at startup')} value={status.enabled} onChange={value => saveSettings({ enabled: value })} />} />
+                toggle={{ value: status.enabled, onChange: value => saveSettings({ enabled: value }) }} />
               <SettingRow title={t('updates.budget_title', 'Longest wait')}
                 description={t('updates.budget_desc', 'After this, autoload goes on with the installed versions.')}>
                 <Choice label={t('updates.budget_title', 'Longest wait')} value={budget} onChange={value => saveSettings({ budget: value })}
@@ -188,7 +187,7 @@ const UpdatesView = ({ onNavigate, addToast, showConfirm }) => {
               <SettingRow title={t('updates.self_title', 'Update Neo automatically')}
                 description={channel.official ? channel.message
                   : t('updates.manager_desc', 'Neo only accepts its own releases, so another Payload Manager can never replace it. A new version starts the next time you launch it.')}
-                control={!channel.official && <Toggle label={t('updates.self_title', 'Update Neo automatically')} value={status.self_update} onChange={value => saveSettings({ self_update: value })} />}>
+                toggle={!channel.official && { value: status.self_update, onChange: value => saveSettings({ self_update: value }) }}>
                 {!channel.official && (channelText || channel.message) && <Status tone={CHANNEL_TONE[channel.state]}>{channelText || channel.message}</Status>}
                 <dl className="mt-4 text-base">
                   {[

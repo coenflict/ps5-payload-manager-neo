@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ArrowLeft, ArrowUpCircle, CloudDownload, ExternalLink, Loader2, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowUpCircle, CloudDownload, ExternalLink, Loader2, Play, Trash2 } from 'lucide-react';
 import { parseMarkdown } from '../../utils/markdown';
 import { cn } from '../../utils/helpers';
 import { isGitHubUrl } from '../../utils/payloadStatus';
@@ -66,6 +66,7 @@ const PayloadDetailPanel = ({
   onClose,
   onInstall,
   onDelete,
+  onLaunch,
   statusInfo,
   isInstalled,
   isUpdate,
@@ -167,12 +168,12 @@ const PayloadDetailPanel = ({
   return (
     <div className="w-full min-w-0 max-w-full pb-10">
       <header className="flex items-start mb-8">
-        <IconButton icon={ArrowLeft} label={t("storage_hub.back_to_repository", "Back to Repository")} onClick={onClose} className="mr-4" />
+        <IconButton icon={ArrowLeft} label={t("storage_hub.back_to_repository", "Back to the catalog")} onClick={onClose} className="mr-4" />
         <PayloadIcon icon={payload.icon} name={payload.filename} className="hidden sm:flex w-24 h-24 mr-6" />
         <div className="min-w-0 flex-1">
           <h1 className="text-4xl md:text-5xl leading-none text-fg pt-1 break-words">{payload.name || payload.filename}</h1>
           <div className="flex flex-wrap items-center -mx-1.5 mt-2">
-            {payload.version && <Chip className="m-1.5">{payload.version}</Chip>}
+            {(installedVersion || payload.version) && <Chip className="m-1.5">{installedVersion || payload.version}</Chip>}
             {payload.category && <Chip className="m-1.5">{t(`category.${payload.category}`, payload.category)}</Chip>}
             {isInstalled && <Status tone="ok" className="m-1.5">{t("payload_detail.installed", "Installed")}</Status>}
             {isUpdate && !isInstalled && <Status tone="held" className="m-1.5">{t("storage_hub.update_badge", "Update")}</Status>}
@@ -192,14 +193,13 @@ const PayloadDetailPanel = ({
             <p className="mb-4 text-base text-held">{t("storage_hub.also_installed_hint", "Also installed from {{source}}", { source: statusInfo.alsoInstalledFrom })}</p>
           )}
           {action}
-          {canRemove && (
-            <Button look="danger" icon={Trash2} disabled={isInstalling} className={cn('w-full', action && 'mt-3')}
-              onClick={() => onDelete(installedSlot, payload.name || payload.filename)}>
-              {t("app.dashboard.removePayload", "Remove payload")}
+          {installedSlot && onLaunch && (
+            <Button look={action ? 'secondary' : 'primary'} icon={Play} disabled={isInstalling} className={cn('w-full', action && 'mt-3')} onClick={() => onLaunch(installedSlot)}>
+              {t("payload_detail.launch", "Launch")}
             </Button>
           )}
-          <dl className={cn((action || canRemove) && 'mt-6')}>
-            {installedVersion && installedVersion !== payload.version && <Fact label={t("payload_detail.installed_version", "Installed version")}>{installedVersion}</Fact>}
+          <dl className={cn((action || installedSlot) && 'mt-6')}>
+            {installedVersion && payload.version && installedVersion !== payload.version && <Fact label={t("payload_detail.catalog_version", "Version in the catalog")}>{payload.version}</Fact>}
             <Fact label={t("app.nav.firmware", "Firmware")}>
               {range || t("payload_detail.firmware_unknown", "Not stated")}
               {payload.fw === 'ok' && firmware && <span className="block text-base text-dim">{t("payload_detail.firmware_ok", "Includes this console ({{firmware}})", { firmware })}</span>}
@@ -216,6 +216,12 @@ const PayloadDetailPanel = ({
             )}
             {payload.filename && <Fact label={t("payload_detail.file", "File")}><span className="text-base break-all">{payload.filename}</span></Fact>}
           </dl>
+          {canRemove && (
+            <Button look="danger" icon={Trash2} disabled={isInstalling} className="w-full mt-5"
+              onClick={() => onDelete(installedSlot, payload.name || payload.filename)}>
+              {t("app.dashboard.removePayload", "Remove payload")}
+            </Button>
+          )}
         </aside>
 
         <div className="min-w-0 flex-1">
@@ -248,7 +254,7 @@ const PayloadDetailPanel = ({
       {/* External Link Confirmation Modal */}
       <Modal
         show={Boolean(linkModalUrl)}
-        title={t("payload_detail.external_link_title", "Open External Link")}
+        title={t("payload_detail.external_link_title", "Open external link")}
         onClose={() => setLinkModalUrl(null)}
         footer={
           <>
@@ -264,7 +270,7 @@ const PayloadDetailPanel = ({
               }}
               className="plate inline-flex items-center justify-center min-h-[3rem] px-5 border rounded-control font-display font-bold text-lg bg-signal border-signal text-white"
             >
-              {t("payload_detail.open_link", "Open Link")}
+              {t("payload_detail.open_link", "Open link")}
             </a>
           </>
         }

@@ -12,7 +12,7 @@ Based on PS5 Payload Manager v0.6.6 by PLK.
 
 ### 🚀 Features & UX Improvements
 - **Firmware-aware updates**: Neo compares the console's firmware with what a release and the catalog say they support. A release that isn't for your firmware is never installed automatically and needs a confirmation by hand.
-- **Kernel payloads wait for you**: kstuff, etaHEN, Linux loaders and similar payloads now default to *Notify only*. Policies you saved yourself don't change.
+- **Kernel payloads wait for you**: kstuff, etaHEN, Linux loaders and similar payloads now default to *Notify only*. Other policies you saved don't change; an old *Safe* on such a payload goes back to *Notify only*, because Neo 0.7 also saved it when you hadn't chosen it.
 - **Follow one repository**: a payload that follows its own repository ignores the catalog completely, so an official release with a higher number no longer replaces, for example, a 14.23 build of kstuff. Moving to such a repository is offered as a *switch* and never happens by itself.
 - **From GitHub**: install a payload straight from a repository's release and keep it updated from there. Releases that ship a `.zip` with one payload work too.
 - **New interface**: redesigned from the ground up around the console itself, for the couch and the phone. A curved white plate carries the menu, and the light along its edge shows how things are going: white when everything runs, pulsing blue while Neo works, amber when something waits for you, red when something failed. Text and controls are larger on the PS5.
@@ -21,11 +21,13 @@ Based on PS5 Payload Manager v0.6.6 by PLK.
 - **Upstream v0.6.4 to v0.6.6 merged**: Go Home After Autoload, the Payload API, new categories, Hungarian, DNS fixes for NanoDNS setups, and more. See the original project's entries below.
 
 ### 🛠️ Backend & Bug Fixes
-- **Crash guard**: also covers updates installed by hand, from Get Payloads or through the Payload API, survives several restarts, and no longer misses a crash when another payload manager handed over to Neo.
-- **Rollback everywhere**: installs from Get Payloads and the Payload API now keep the replaced version too.
+- **Crash guard**: also covers updates installed by hand, from Get payloads, through the Payload API, by upload or from USB, survives several restarts, and no longer misses a crash when another payload manager handed over to Neo.
+- **Rollback everywhere**: installs from Get payloads and the Payload API, uploads and USB imports now keep the replaced version too.
 - **ElNino autoloader**: Neo takes over from the manager that ships with it, without running the autoload list twice. See [AUTO_UPDATES.md](AUTO_UPDATES.md#setup-with-the-elnino-autoloader).
 - **Dead DNS no longer costs time**: when names can't be resolved yet, for example because NanoDNS is part of your autoload list, the installed payloads start right away and the check runs again after the sequence.
 - **Prerelease order**: releases of a followed repository are ordered by publish time, so a mistyped tag no longer hides newer builds.
+- **Autoload list follows renamed files**: when an update changes a payload's file name, entries that used the old name or path keep working.
+- **No guessed files**: a release without a file of your payload's name is no longer installed automatically; Neo asks first.
 - **Reproducible builds**: the PS5 SDK is pinned, and a build that lacks support for a required firmware fails instead of being released.
 
 ## Neo v0.7.1

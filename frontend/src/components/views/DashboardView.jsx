@@ -11,6 +11,11 @@ import { EmptyState, PageHeader } from '../ui/Page'
 
 const GRID = 'grid gap-3 md:gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
 
+// A phone only has room for the icons beside the title.
+const HeaderAction = ({ icon, label, onClick }) => (
+  <Button icon={icon} title={label} aria-label={label} onClick={onClick} className="w-12 px-0 md:w-auto md:px-5" labelClassName="hidden md:block">{label}</Button>
+)
+
 const DashboardView = ({
   items, loading, config, favorites, onToggleFavorite, onMoveFavorite, launchHistory, launchingKey,
   onLaunch, onDelete, isFavoriteEditMode, setIsFavoriteEditMode, isManageMode, setIsManageMode, onNavigate, onOpenCatalog,
@@ -58,8 +63,8 @@ const DashboardView = ({
     || t("app.dashboard.title", "Launch a payload")
   const actions = mode ? <Button look="primary" onClick={leaveMode}>{t("app.dashboard.done", "Done")}</Button> : items.length > 0 && (
     <>
-      <Button icon={Star} className="px-3.5 md:px-5" title={t("app.dashboard.editFavorites", "Edit favorites")} onClick={() => setIsFavoriteEditMode(true)}>{t("app.dashboard.editFavorites", "Edit favorites")}</Button>
-      <Button icon={Trash2} className="px-3.5 md:px-5" title={t("app.dashboard.remove_mode", "Remove payloads")} onClick={() => setIsManageMode(true)}>{t("app.dashboard.remove_mode", "Remove payloads")}</Button>
+      <HeaderAction icon={Star} label={t("app.dashboard.editFavorites", "Edit favorites")} onClick={() => setIsFavoriteEditMode(true)} />
+      <HeaderAction icon={Trash2} label={t("app.dashboard.remove_mode", "Remove payloads")} onClick={() => setIsManageMode(true)} />
     </>
   )
 
@@ -69,7 +74,6 @@ const DashboardView = ({
         {mode === 'favorites' && t("app.dashboard.edit_hint", "Choose a payload to add or remove it. Favorites come first and are larger.")}
         {mode === 'remove' && t("app.dashboard.remove_hint", "Choose the payload to remove. Nothing is deleted until you confirm it.")}
       </PageHeader>
-      {!mode && (loading || items.length > 0) && <NextStart items={items} itemsLoading={loading} config={config} onNavigate={onNavigate} />}
 
       {items.length === 0 ? (loading ? (
         <div className={GRID} role="status" aria-label={t("autoload_overlay.loading", "Loading payloads...")}>
@@ -101,6 +105,7 @@ const DashboardView = ({
           )}
         </>
       )}
+      {!mode && (loading || items.length > 0) && <NextStart items={items} itemsLoading={loading} config={config} onNavigate={onNavigate} />}
     </div>
   )
 }

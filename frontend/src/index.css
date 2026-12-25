@@ -50,7 +50,7 @@
   --well: rgba(4, 7, 18, 0.5);          /* inputs, logs */
   --fg: #F4F6FB;
   --fg-dim: #A9B4D0;
-  --fg-faint: #8995B8;
+  --fg-faint: #98A4C6;
   --light: #4DB5FF;                     /* the status light, as text and icons */
   --held: #FFB020;
   --fault: #FF7A7E;
@@ -112,6 +112,10 @@ html.keys a:focus, html.keys summary:focus, html.keys button:focus {
   outline: 3px solid var(--color-ps-blue); outline-offset: 2px;
 }
 
+.shell button:focus { outline-color: #0070D1; }
+html.keys .shell nav button:focus { background-color: #FFFFFF; color: #141A2E; }
+html.keys .shell nav button[aria-current]:focus { background-color: transparent; color: #F4F6FB; }
+
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: #3A4570; border-radius: 4px; }
@@ -149,6 +153,8 @@ html.keys .tile:focus { outline-offset: 3px; }
   padding: 0.5rem 0.875rem;
   max-width: 100%;
 }
+/* A field you are in is a plate too. */
+.field:focus { --fg: #141A2E; --fg-faint: #5C6685; background-color: #F4F6FA; border-color: #F4F6FA; }
 .field::-webkit-input-placeholder { color: var(--fg-faint); }
 .field::placeholder { color: var(--fg-faint); }
 select.field { -webkit-appearance: none; appearance: none; padding-right: 2.5rem;
@@ -178,6 +184,9 @@ select.field option { background: #161F3A; color: #F4F6FB; }
 }
 .room.room-top { background-image: radial-gradient(ellipse 90% 70% at 50% 0%, var(--room), var(--room-end)), linear-gradient(to bottom, #101A38 0%, #0B1126 48%, #070A18 100%); }
 @media (max-width: 767px) { .room.room-under { background-image: radial-gradient(ellipse 130% 60% at 50% 30%, var(--room), var(--room-end)), linear-gradient(to bottom, #101A38 0%, #0B1126 48%, #070A18 100%); } }
+
+/* Content dives into the dark before it meets the phone's bottom bar. */
+.phone-fade { background-image: linear-gradient(to bottom, rgba(10, 15, 36, 0), #0A0F24 75%); }
 
 /* White plates: the shell's moulded plastic. */
 .shell { background-color: #E3E6EC; background-image: linear-gradient(to bottom, #F3F5F9, #D6DAE4); }

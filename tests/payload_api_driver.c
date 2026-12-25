@@ -173,6 +173,8 @@ static void reentrant_update(void) {
     CHECK(has("\"error\":\"busy\""));
 }
 
+static void pin_now(void) { during_payload_download = NULL; stub_gate = UPDATE_GATE_PINNED; }
+
 static void expect_range(const char *members, int min, int max) {
     char json[1024]; RepoPayload *items = NULL; size_t count = 0;
     snprintf(json, sizeof(json), "[{\"name\":\"X\",\"filename\":\"x.elf\",\"url\":\"http://x.test/x.elf\"%s}]", members);
@@ -269,6 +271,16 @@ static void update_policy(void) {
     EXPECT(payload_api_status("demo", NULL, out, sizeof(out)), 200); CHECK(has("\"update_available\":false,\"updatable\":true"));
     EXPECT(payload_api_update("demo", NULL, out, sizeof(out)), 200); CHECK(has("\"updated\":false"));
     stub_gate = UPDATE_GATE_ALLOW;
+
+    /* Pinned while the download was running */
+    catalog(REPOSITORY_SOURCE_URL, "v1.2.1", "demo 1.2.1", 0);
+    CHECK(!sources_ensure_fresh(REPOSITORY_SOURCE_URL, 1));
+    for (int force = 0; force < 2; force++) {
+        during_payload_download = pin_now;
+        CHECK(click(NULL, NULL, NULL, force)); CHECK(has("\"blocked\":\"pinned\"")); CHECK(!during_payload_download);
+        stub_gate = UPDATE_GATE_ALLOW;
+        installed_bytes(official_key, "demo 1.2.0");
+    }
 
     /* An API update can be undone and is watched by the crash guard */
     catalog(REPOSITORY_SOURCE_URL, "v1.0.4", "demo 1.0.4", 0);
@@ -446,7 +458,7 @@ int main(void) {
 
     /* A copy from the old official URL moves to the current official slot */
     CHECK(!slot_delete(official_key));
-    char legacy_key[128];
+    char legacy_key[128], move[260];
     slot_repo_key("demo", LEGACY_REPOSITORY_SOURCE_URL, legacy_key, sizeof(legacy_key));
     memset(&meta, 0, sizeof(meta));
     meta.schema = PAYLOAD_SLOT_SCHEMA; strcpy(meta.kind, SLOT_KIND_REPO); strcpy(meta.id, "demo");
@@ -461,6 +473,8 @@ int main(void) {
     EXPECT(payload_api_update("demo", NULL, out, sizeof(out)), 200);
     field("slot", value, sizeof(value)); CHECK(!strcmp(value, official_key));
     installed_bytes(official_key, "demo 1.0.4");
+    snprintf(move, sizeof(move), "%s>%s", legacy_key, official_key);
+    CHECK(!strcmp(moved_settings, move));
     char path[512]; CHECK(slot_resolve(legacy_key, path, sizeof(path)));   /* old slot is gone */
     FILE *f = fopen(AUTOLOAD_CONFIG_PATH, "r"); CHECK(f);
     char line[256] = ""; CHECK(fgets(line, sizeof(line), f)); fclose(f);

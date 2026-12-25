@@ -126,6 +126,22 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-guard-') as temp:
     run(1500, 'install', 'local/new', 'v1', 'launch', 'local/new')
     check(run(2500, 'start') == 'rolled:0' and version('local/new') == 'v1' and lines()['state'] == 'clean')
 
+    # Autoload can't launch a new build before the guard knows about it.
+    world(A)
+    run(100, 'race', A, 'v3')
+    check(lines()['launched'] == f'{A}|v3' and lines()['state'] == 'launching', guard.read_text())
+    check(run(500, 'start') == f'skip:{A}|v3 rolled:1' and version(A) == 'v2')
+    # A version that holds the file's own separators is guarded and skipped by its real name.
+    world(A)
+    run(100, 'install', A, '1.0, build|3', 'launch', A)
+    check(lines()['unproven'] == f'{A}|1.0_ build_3', guard.read_text())
+    check(run(500, 'start') == f'skip:{A}|1.0, build|3 rolled:1' and version(A) == 'v2')
+    # The same build recorded under another version stays on trial, also while it runs.
+    world(A, B)
+    run(100, 'install', A, '1.0', 'launch', A, 'plain', A, 'v1.0', 'rename', A, '1.0', 'v1.0', 'rename', B, 'v2', 'v3', 'rename', A, '9', '8')
+    check(lines()['unproven'] == lines()['launched'] == f'{A}|v1.0', guard.read_text())
+    check(run(500, 'start') == f'skip:{A}|v1.0 rolled:1')
+
     # Boot time unavailable (now or when recorded): a replaced instance decides.
     world(A)
     for recorded, now in [(0, 0), (5000, 0), (0, 5000)]:

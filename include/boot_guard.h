@@ -27,6 +27,8 @@ int boot_guard_evaluate(int replaced_running_instance);
 /* Call after every install that replaced a build, by whatever route. The pair
  * stays on record across restarts until that version survived a healthy run. */
 void boot_guard_updated(const char *slot, const char *version);
+/* The same bytes are known by another version from now on. */
+void boot_guard_renamed(const char *slot, const char *old_version, const char *new_version);
 void boot_guard_launching(const char *slot_key);
 void boot_guard_sequence_done(void);
 void boot_guard_tick(void); /* main loop: ends the probation window */

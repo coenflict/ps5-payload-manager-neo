@@ -269,7 +269,7 @@ void channel_check_update(long max_age) {
         set_status(release.tag, "failed", message); return;
     }
     if (!release.sha256[0]) { set_status(release.tag, "error", "Release asset has no published checksum"); return; }
-    char part[640], hash[65], embedded[64], filename[96];
+    char part[640], hash[65], embedded[64] = "", filename[96];
     if (ensure_dir_recursive(CHANNEL_UPDATE_DIR)) { set_status(release.tag, "error", "Storage unavailable"); return; }
     snprintf(part, sizeof(part), "%s/.download-XXXXXX", CHANNEL_UPDATE_DIR);
     int fd = mkstemp(part);

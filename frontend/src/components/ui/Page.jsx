@@ -2,6 +2,7 @@ import React from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { cn } from '../../utils/helpers'
 import { IconButton } from './Button'
+import { Switch } from './Toggle'
 
 export const PageHeader = ({ title, children, onBack, backLabel, actions }) => (
   <header className="flex flex-wrap items-start justify-between gap-4 mb-8">
@@ -28,14 +29,28 @@ export const Section = ({ title, actions, children, className }) => (
   </section>
 )
 
+const SettingText = ({ title, description }) => (
+  <span className="block min-w-0">
+    <span className="block font-semibold text-lg leading-snug text-fg">{title}</span>
+    {description && <span className="block mt-1 text-base leading-snug text-dim max-w-[65ch]">{description}</span>}
+  </span>
+)
+
 // One setting: what it does on the left, its control on the right. Stack rows inside a .panel.
-export const SettingRow = ({ title, description, control, children, className }) => (
+// With `toggle={{ value, onChange }}` the whole row is the switch, which is easier to hit from the couch.
+export const SettingRow = ({ title, description, toggle, control, children, className }) => toggle ? (
+  <div className={cn('p-1.5 border-t border-line first:border-t-0', className)}>
+    <button type="button" role="switch" aria-checked={Boolean(toggle.value)} aria-label={title} onClick={() => toggle.onChange(!toggle.value)}
+      className="plate w-full flex items-center justify-between px-3.5 md:px-[1.125rem] py-3.5 rounded-control text-left">
+      <SettingText title={title} description={description} />
+      <Switch on={toggle.value} className="ml-5" />
+    </button>
+    {children && <div className="px-3.5 md:px-[1.125rem] pt-1 pb-3.5">{children}</div>}
+  </div>
+) : (
   <div className={cn('px-5 py-5 md:px-6 border-t border-line first:border-t-0', className)}>
     <div className="flex items-center justify-between gap-5">
-      <div className="min-w-0">
-        <p className="font-semibold text-lg leading-snug text-fg">{title}</p>
-        {description && <p className="mt-1 text-base leading-snug text-dim max-w-[65ch]">{description}</p>}
-      </div>
+      <SettingText title={title} description={description} />
       {control && <div className="shrink-0">{control}</div>}
     </div>
     {children && <div className="mt-4">{children}</div>}

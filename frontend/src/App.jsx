@@ -252,12 +252,13 @@ function App() {
     } catch { return null }
   }, [])
 
-  const showConfirm = (title, message, onConfirm, confirmLabel) => {
+  const showConfirm = (title, message, onConfirm, confirmLabel, danger) => {
     setConfirmModal({
       show: true,
       title,
       message,
       confirmLabel,
+      danger,
       onConfirm: () => {
         setConfirmModal({ show: false })
         onConfirm()
@@ -405,7 +406,7 @@ function App() {
   const handleAbort = async () => {
     await mutationFetch('/abort').catch(() => { })
     setAutoloadStatus(prev => prev ? { ...prev, remaining: -1 } : null)
-    addToast(t("app.toasts.sequence_aborted", "Sequence Aborted"), "error")
+    addToast(t("app.toasts.sequence_aborted", "Autoload aborted"), "error")
   }
 
   const handleFinish = useCallback(async () => {
@@ -449,7 +450,7 @@ function App() {
         refreshPayloads()
         addToast(t("app.toasts.payload_removed", "{{fileName}} removed", { fileName: name }))
       },
-      t("app.dashboard.remove_action", "Remove")
+      t("app.dashboard.remove_action", "Remove"), true
     )
   }
 
@@ -512,7 +513,7 @@ function App() {
     t("storage_hub.other_firmware_title", "Install for another firmware?"),
     `${reason}${/[.!?]$/.test(reason) ? '' : '.'} ${t("storage_hub.other_firmware_message", "It may not work, and a kernel payload can crash the console.")}`,
     () => performInstall(p, sourceId, repoUrl, { ...options, force: true }),
-    t("payload_detail.install_anyway", "Install anyway")
+    t("payload_detail.install_anyway", "Install anyway"), true
   )
 
   const handleInstall = async (p, sourceId, repoUrl, options = {}) => {
@@ -772,7 +773,7 @@ function App() {
         footer={
           <>
             <Button onClick={() => setConfirmModal({ show: false })}>{t("app.buttons.cancel", "Cancel")}</Button>
-            <Button look="primary" onClick={confirmModal.onConfirm}>{confirmModal.confirmLabel || t("app.buttons.confirm", "Confirm")}</Button>
+            <Button look={confirmModal.danger ? 'destroy' : 'primary'} onClick={confirmModal.onConfirm}>{confirmModal.confirmLabel || t("app.buttons.confirm", "Confirm")}</Button>
           </>
         }
       >
@@ -837,6 +838,7 @@ function App() {
       {/* Phone: the same plate and light along the bottom */}
       {!isPS5 && (
         <div className="fixed bottom-0 inset-x-0 z-[100] md:hidden">
+          <div aria-hidden="true" className="absolute bottom-full inset-x-0 h-16 pointer-events-none phone-fade" />
           <ShellEdge side="top" tone={tone} />
           <nav className="shell relative flex items-center px-1.5 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))]">
             {navItems.filter(item => item.mobileLabel).map(({ mobileLabel, ...item }) => (

@@ -17,6 +17,7 @@
 #include "channel.h"
 #include "json_helpers.h"
 #include "slot.h"
+#include "sources.h"
 #include "firmware.h"
 #include "update_policy.h"
 
@@ -196,6 +197,10 @@ int main(int argc, char **argv) {
         pass(0, NULL, 1);
         CHECK(!updater_settings_json(argv[3]));
         printf("\nRESULT %d %s\n", updater_apply(argv[2], 1, out, sizeof(out)), out);
+    } else if (!strcmp(cmd, "install")) { /* install <source> <id> [replaced slot]: a click in Get Payloads */
+        char out[4096];
+        int rc = sources_repo_install(argv[2], argv[3], argc > 4 ? "replace" : NULL, argc > 4 ? argv[4] : NULL, 0, out, sizeof(out));
+        printf("RESULT %d %s\n", rc, out);
     } else if (!strcmp(cmd, "retry")) retry(argv + 2);
     else if (!strcmp(cmd, "guard-boot")) { /* a start that launches the slot; the console goes down right after */
         printf("%d\n", boot_guard_evaluate(atoi(argv[2])));

@@ -12,7 +12,6 @@
 #include <unistd.h>
 
 #include "boot_guard.h"
-#include "config.h"
 #include "firmware.h"
 #include "json_helpers.h"
 #include "pldmgr.h"
@@ -162,14 +161,48 @@ static int request_member(const char *key, const char *start, const char *end, v
 }
 
 /* The asset's name with the version as a wildcard, so later releases match. */
-static int asset_pattern(const char *asset, const char *tag, char *out, size_t size) {
+static int derive_name(const char *asset, const char *version, char *out, size_t size) {
     char name[ASSET_NAME_SIZE];
     snprintf(name, sizeof(name), "%s", asset);
     int archive = has_extension(name, ".zip");
     if (archive) strcpy(strrchr(name, '.'), ".elf"); /* only payload names are accepted */
-    if (upstream_derive_pattern(name, tag, out, size)) return -1;
+    if (upstream_derive_pattern(name, version, out, size)) return -1;
     if (archive) strcpy(out + strlen(out) - 4, ".zip");
     return 0;
+}
+
+/* Tag "1.05-r2" with "kstuff-1.05.elf": try ever shorter beginnings of the
+ * tag's version. Only a number the tag shares is a version: any other may be a
+ * firmware. It must be the whole number in the name, and the wildcard must not
+ * cover another file of this release. */
+static int shortened_pattern(const UpstreamRelease *release, const char *asset, char *out, size_t size) {
+    char version[64];
+    snprintf(version, sizeof(version), "%s", release->tag + strcspn(release->tag, "0123456789"));
+    for (size_t n = strlen(version); strchr(version, '.'); ) {
+        if (derive_name(asset, version, out, size)) return -1;
+        const char *star = strchr(out, '*');
+        if (star) {
+            const char *before = star, *after = star + 1;
+            if (before > out && before[-1] == '.') before--;
+            if (*after == '.') after++;
+            if ((before > out && isdigit((unsigned char)before[-1])) || isdigit((unsigned char)*after)) return -1;
+            for (int i = 0; i < release->asset_count; i++)
+                if (strcmp(release->assets[i].name, asset) && upstream_glob_match(out, release->assets[i].name)) return -1;
+            return 0;
+        }
+        /* Drop the last number or word, and what separated it. */
+        int digits = n && isdigit((unsigned char)version[n - 1]);
+        while (n && isalnum((unsigned char)version[n - 1]) && !!isdigit((unsigned char)version[n - 1]) == digits) n--;
+        while (n && !isalnum((unsigned char)version[n - 1])) n--;
+        version[n] = 0;
+    }
+    return -1;
+}
+
+static int asset_pattern(const UpstreamRelease *release, const char *asset, char *out, size_t size) {
+    if (derive_name(asset, release->tag, out, size)) return -1;
+    if (strchr(out, '*') || !shortened_pattern(release, asset, out, size)) return 0;
+    return derive_name(asset, NULL, out, size);
 }
 
 /* A slot already following this repository. One repository may ship several
@@ -268,9 +301,9 @@ typedef struct {
 static int install(const InstallRequest *request, const char *repo, InstallState *state, char *out, size_t size) {
     UpstreamRelease *release = &state->release;
     SlotMeta *meta = &state->meta;
-    char error[256] = "", download[640] = "", unpacked[640] = "", pattern[ASSET_NAME_SIZE], name[256], hash[65], old_hash[65] = "";
+    char error[256] = "", download[640] = "", unpacked[640] = "", pattern[ASSET_NAME_SIZE], name[256], hash[65];
     const char *payload = NULL, *reason = NULL;
-    int rc = -1;
+    int rc = -1, locked = 0, replaced = 0;
     if (load_release(repo, request->prerelease, release, error, sizeof(error))) return fail(out, size, error, 0);
     const UpstreamAsset *asset = NULL;
     for (int i = 0; i < release->asset_count && !asset; i++)
@@ -288,19 +321,21 @@ static int install(const InstallRequest *request, const char *repo, InstallState
                  firmware_format(console, own, sizeof(own)));
         return fail(out, size, error, 1);
     }
-    if (asset_pattern(asset->name, release->tag, pattern, sizeof(pattern))) return fail(out, size, "The file name can't be tracked", 0);
+    if (asset_pattern(release, asset->name, pattern, sizeof(pattern))) return fail(out, size, "The file name can't be tracked", 0);
     if (ensure_dir_recursive(PAYLOADS_STORAGE_DIR) || stage_file(download, sizeof(download)) || stage_file(unpacked, sizeof(unpacked))) {
         reason = "Storage unavailable"; goto done;
     }
     if ((reason = fetch_payload(asset, download, unpacked, &payload, name, sizeof(name), error, sizeof(error)))) goto done;
     if (compute_sha256_file(payload, hash)) { reason = "Could not read the download"; goto done; }
 
+    /* Which slot follows the repository may have changed during the download. */
+    if (slot_install_lock()) { reason = "Storage unavailable"; goto done; }
+    locked = 1;
     int existing = find_pinned_slot(repo, release, asset->name, &state->current);
     char base[128], target[140], key[128];
     memset(meta, 0, sizeof(*meta));
     if (existing) {
         *meta = state->current;
-        compute_sha256_file(state->current.payload_path, old_hash);
         slot_slug(meta->name[0] ? meta->name : strchr(meta->slot_key, '/') + 1, base, sizeof(base));
         base[80] = 0;
     } else {
@@ -324,19 +359,15 @@ static int install(const InstallRequest *request, const char *repo, InstallState
     strftime(meta->installed_at, sizeof(meta->installed_at), "%Y-%m-%dT%H:%M:%S%z", &tmv);
 
     snprintf(target, sizeof(target), "local/%s", base);
-    if (existing ? slot_commit_update(state->current.slot_key, payload, meta, key, sizeof(key))
+    if (existing ? slot_commit_update(state->current.slot_key, payload, meta, &replaced, key, sizeof(key))
                  : slot_commit_file(target, payload, "keep_both", meta, 0, key, sizeof(key))) {
         reason = "Could not store the payload"; goto done;
     }
-    if (existing) {
-        if (strcasecmp(old_hash, hash)) boot_guard_updated(key, release->tag);
-        /* Bare-filename list entries keep resolving after the file name changes. */
-        if (strcmp(state->current.filename, meta->filename)) {
-            config_update_list_entry(AUTOLOAD_CONFIG_PATH, state->current.filename, key);
-            config_update_list_entry(FAVORITES_CONFIG_PATH, state->current.filename, key);
-        }
-    }
-    if (updater_pin_slot(key, repo, pattern, request->prerelease != 0)) {
+    if (replaced) boot_guard_updated(key, release->tag);
+    else if (existing) boot_guard_renamed(key, state->current.version, release->tag);
+    slot_install_unlock(); /* pinning also takes the updater's state lock */
+    locked = 0;
+    if (updater_pin_slot(key, repo, pattern, request->prerelease != 0, !existing)) {
         pldmgr_log("[GitHub] Could not save update settings for %s\n", key);
         /* An unpinned copy would silently never be updated. A slot that was
          * found through its pin still has it. */
@@ -349,6 +380,7 @@ static int install(const InstallRequest *request, const char *repo, InstallState
     pldmgr_json_escape(release->tag, tag_e, sizeof(tag_e));
     rc = json_format(out, size, "{\"ok\":true,\"slot\":\"%s\",\"version\":\"%s\"}", key_e, tag_e) ? 0 : -1;
 done:
+    if (locked) slot_install_unlock();
     if (download[0]) remove(download);
     if (unpacked[0]) remove(unpacked);
     if (reason) {

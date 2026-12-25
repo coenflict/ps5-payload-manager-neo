@@ -7,7 +7,6 @@ import Button from '../ui/Button'
 import Choice from '../ui/Choice'
 import LinkRow from '../ui/LinkRow'
 import { PageHeader, Section, SettingRow } from '../ui/Page'
-import Toggle from '../ui/Toggle'
 
 const FOLLOW_BROWSER_LANGUAGE = '__auto__'
 
@@ -59,7 +58,7 @@ const SettingsView = ({ config, onSaveConfig, setShowLogs, onNavigate, onClearCa
   const setting = (key, initial, title, description) => {
     const value = initial ? config[key] !== false : config[key] === true
     return <SettingRow title={title} description={description}
-      control={<Toggle label={title} value={value} onChange={next => onSaveConfig({ [key]: next })} />} />
+      toggle={{ value, onChange: next => onSaveConfig({ [key]: next }) }} />
   }
 
   return (
@@ -118,16 +117,15 @@ const SettingsView = ({ config, onSaveConfig, setShowLogs, onNavigate, onClearCa
             <div className="panel">
               <LinkRow title={t('settings.updates_title', 'Payload updates')} onClick={() => onNavigate('updates')}
                 description={t('settings.updates_desc', 'Choose per payload how it updates, and which repository it follows.')} />
-              {setting('MULTI_SOURCES_ENABLED', false, t('settings.multi_sources_title', 'Use more than one catalog'),
-                t('settings.multi_sources_desc', 'Adds catalogs made by others next to the official one.'))}
+              {setting('MULTI_SOURCES_ENABLED', false, t('settings.multi_sources_title', 'Use more than one source'),
+                t('settings.multi_sources_desc', 'Adds payload lists made by others next to the official one.'))}
               {config.MULTI_SOURCES_ENABLED === true && (
-                <LinkRow title={t('settings.manage_sources_title', 'Manage catalogs')} onClick={() => onNavigate('sources')}
-                  description={t('settings.manage_sources_desc', 'Add or remove catalogs, or change their order.')} />
+                <LinkRow title={t('settings.manage_sources_title', 'Manage sources')} onClick={() => onNavigate('sources')}
+                  description={t('settings.manage_sources_desc', 'Add or remove sources, or change their order.')} />
               )}
               <SettingRow title={t('settings.scan_usb_title', 'Look for payloads on USB drives')}
                 description={t('settings.scan_usb_desc', 'Finds .elf and .bin files that are not inside a folder.')}
-                control={<Toggle label={t('settings.scan_usb_title', 'Look for payloads on USB drives')} value={config.SCAN_USB_PAYLOADS}
-                  onChange={value => onSaveConfig({ SCAN_USB_PAYLOADS: value })} />} />
+                toggle={{ value: config.SCAN_USB_PAYLOADS, onChange: value => onSaveConfig({ SCAN_USB_PAYLOADS: value }) }} />
               {setting('PAYLOAD_API_ENABLED', true, t('settings.payload_api_title', 'Let payloads update themselves'),
                 t('settings.payload_api_desc', 'Payloads can look for their own updates, install them and start other installed payloads (Payload API). Anyone on your network can use this too.'))}
             </div>

@@ -10,6 +10,7 @@
 
 #include "payload_mgr.h"
 #include "slot.h"
+#include "boot_guard.h"
 #include "json_helpers.h"
 #include "sha256.h"
 #include "repository.h"
@@ -351,6 +352,16 @@ int payload_mgr_check_existing(const char *filename, char *out_json, size_t out_
     return jb.error ? -1 : 0;
 }
 
+/* Uploads and USB imports carry no version. */
+static int commit_local(const char *base_slot, const char *source, const char *mode, SlotMeta *meta, char out_slot[128]) {
+    if (slot_install_lock()) return -1;
+    int replaced = 0;
+    int rc = slot_commit_install(base_slot, source, mode, meta, 0, NULL, &replaced, out_slot, 128);
+    if (!rc && replaced) boot_guard_updated(out_slot, "");
+    slot_install_unlock();
+    return rc;
+}
+
 int payload_mgr_import_to_storage_mode(const char *filename, const char *temp_path,
                                        const char *mode, const char *install_source,
                                        const char *install_source_detail,
@@ -382,7 +393,7 @@ int payload_mgr_import_to_storage_mode(const char *filename, const char *temp_pa
         strncpy(meta.origin_detail, install_source_detail, sizeof(meta.origin_detail) - 1);
     }
 
-    if (slot_commit_file(base_slot, temp_path, mode, &meta, 0, target_slot, sizeof(target_slot))) {
+    if (commit_local(base_slot, temp_path, mode, &meta, target_slot)) {
         snprintf(msg_buf, msg_buf_size, "Storage commit failed (conflict, invalid mode, or I/O error)");
         return -1;
     }
@@ -498,7 +509,7 @@ int payload_mgr_usb_move(const char *usb_path, const char *mode, int keep_origin
     strcpy(meta.origin, "usb");
     strncpy(meta.origin_detail, usb_path, sizeof(meta.origin_detail) - 1);
 
-    if (slot_commit_file(base_slot, usb_path, mode, &meta, 0, target_slot, sizeof(target_slot))) {
+    if (commit_local(base_slot, usb_path, mode, &meta, target_slot)) {
         json_append(&jb, "{\"ok\":false,\"message\":\"Storage commit failed (conflict, invalid mode, or I/O error)\"}");
         return -1;
     }

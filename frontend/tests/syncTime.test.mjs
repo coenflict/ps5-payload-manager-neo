@@ -5,9 +5,9 @@ import { formatSyncTime } from '../src/utils/syncTime.js'
 
 test('console sync time uses local fields even when locale formatting is broken', () => {
   for (const [zone, expected] of [
-    ['Europe/Warsaw', ['2026-10-13 14:00:00', '2026-01-13 13:00:00']],
-    ['America/Los_Angeles', ['2026-10-13 05:00:00', '2026-01-13 04:00:00']],
-    ['Asia/Kathmandu', ['2026-10-13 17:45:00', '2026-01-13 17:45:00']],
+    ['Europe/Warsaw', ['2026-10-13 14:00', '2026-01-13 13:00']],
+    ['America/Los_Angeles', ['2026-10-13 05:00', '2026-01-13 04:00']],
+    ['Asia/Kathmandu', ['2026-10-13 17:45', '2026-01-13 17:45']],
   ]) {
     const code = `import { formatSyncTime } from './src/utils/syncTime.js';
       Date.prototype.toLocaleString = function () { throw Error('Broken console formatter'); };
@@ -22,6 +22,8 @@ test('console sync time uses local fields even when locale formatting is broken'
 test('other browsers retain localized local time formatting', () => {
   const timestamp = Date.parse('2026-10-13T12:00:00Z') / 1000
   for (const locale of ['en-US', 'pl-PL']) {
-    assert.equal(formatSyncTime(timestamp, locale), new Date(timestamp * 1000).toLocaleString(locale))
+    assert.equal(formatSyncTime(timestamp, locale), new Date(timestamp * 1000).toLocaleString(locale, {
+      year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    }))
   }
 })

@@ -6,17 +6,16 @@ import { cn } from '../../utils/helpers'
 import { nextStart, stepsToShow } from '../../utils/nextStart'
 import { payloadMeta } from '../../utils/payloadMeta'
 import Button from './Button'
-import Status from './Status'
 
 const PLACES = 7, PHONE_PLACES = 4
-const NOTE_TONE = { held: 'text-held', fault: 'text-fault', working: 'text-light', ok: 'text-dim' }
+const NOTE_TONE = { held: 'text-dim', fault: 'text-fault', working: 'text-light', ok: 'text-dim' }
 
 // The autoload as it will run next time: one line of light, broken where it pauses.
 // Upright along the left edge on a phone, across the page everywhere else.
 const NextStart = ({ items, itemsLoading, config, onNavigate }) => {
   const { t } = useTranslation()
   const repository = useRepository()
-  const { status, waiting, failed } = useUpdates()
+  const { status } = useUpdates()
   const plan = nextStart(config, items, status)
 
   const note = step => {
@@ -38,7 +37,7 @@ const NextStart = ({ items, itemsLoading, config, onNavigate }) => {
   )
 
   return (
-    <section data-next-start className="mb-8">
+    <section data-next-start className="mt-10">
       <div className="flex flex-wrap items-center min-h-[3rem] -mt-2">
         <h3 className="text-2xl leading-tight text-fg mr-6 mt-2">{t("app.dashboard.next_start", "Next start")}</h3>
         {plan && steps.length === 0 && (
@@ -48,17 +47,10 @@ const NextStart = ({ items, itemsLoading, config, onNavigate }) => {
           </p>
         )}
         {plan && (
-          <Button small className="mt-2 ml-auto md:order-last md:ml-3" onClick={() => onNavigate('autoload')}>
+          <Button small className="mt-2 ml-auto" onClick={() => onNavigate('autoload')}>
             {steps.length ? t("app.dashboard.next_edit", "Edit autoload") : t("app.dashboard.next_setup", "Set up autoload")}
           </Button>
         )}
-        <div className="w-full md:w-auto md:ml-auto flex items-center justify-between min-w-0">
-          <div className="min-w-0 mr-3 md:mr-5">
-            {failed > 0 && <Status tone="fault" className="mr-5 mt-2 text-sm md:text-base whitespace-nowrap">{t("app.dashboard.failed_total", "Failed updates: {{total}}", { total: failed })}</Status>}
-            {waiting > 0 && <Status tone="held" className="mt-2 text-sm md:text-base whitespace-nowrap">{t("app.dashboard.waiting_total", "Waiting for approval: {{total}}", { total: waiting })}</Status>}
-          </div>
-          {failed + waiting > 0 && <Button small className="mt-2 shrink-0" onClick={() => onNavigate('updates')}>{t("app.dashboard.review_updates", "Review updates")}</Button>}
-        </div>
       </div>
       {/* Holds the place of the sequence, so the tiles stay put when it arrives. */}
       {!plan && <div className="mt-4 h-[5.25rem] border-l-4 md:border-l-0 md:border-t-4 border-line" />}

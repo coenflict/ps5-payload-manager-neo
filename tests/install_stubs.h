@@ -1,13 +1,14 @@
 #ifndef INSTALL_STUBS_H
 #define INSTALL_STUBS_H
 /* What the install pipeline asks other modules, under control of a host test:
- * the console firmware, the update policy and the crash guard. Include once,
+ * the console firmware, the update policy and settings, and the crash guard. Include once,
  * in the driver. */
 #include <stdio.h>
 #include <string.h>
 #include "boot_guard.h"
 #include "firmware.h"
 #include "update_policy.h"
+#include "updater.h"
 
 static int stub_console = 1423;
 int firmware_console(void) { return stub_console; }
@@ -26,6 +27,15 @@ UpdateGate update_policy_gate(const SlotMeta *installed, const RepoPayload *entr
     if (firmware_match(repository_firmware(entry), stub_console) != FIRMWARE_INCOMPATIBLE) return UPDATE_GATE_ALLOW;
     snprintf(reason, reason_size, "Not for this firmware");
     return UPDATE_GATE_INCOMPATIBLE;
+}
+
+/* The fixtures' payloads are plain text, so the real check is off by default. */
+static int stub_sane = 1;
+int payload_file_sane(const char *path, const char *filename) { (void)path; (void)filename; return stub_sane; }
+static char moved_settings[260];
+int updater_move_settings(const char *old_slot, const char *new_slot) {
+    snprintf(moved_settings, sizeof(moved_settings), "%s>%s", old_slot, new_slot);
+    return 0;
 }
 
 static int guard_calls;

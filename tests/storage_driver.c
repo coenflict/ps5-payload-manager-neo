@@ -277,6 +277,18 @@ int main(int argc, char **argv) {
             if(phase==2){CHECK(!slot_restore_previous(repo_key,&restored));verify_repo("old bytes");}
         }
     }
+    /* Uploads and USB imports: a replaced build can be undone and is on trial. */
+    for(int which=0;which<2;which++) {
+        SlotMeta previous;
+        seed();guard_calls=0;
+        CHECK(!operate(which,key));CHECK(guard_calls==1);CHECK(!strcmp(guard_slot,"local/safe"));CHECK(!guard_version[0]);
+        CHECK(!slot_previous_version("local/safe",&previous));
+        write_bytes(input,"new bytes");write_bytes(usb,"new bytes");
+        CHECK(!operate(which,key));CHECK(guard_calls==1); /* the same bytes */
+        write_bytes(input,"old bytes");CHECK(!upload("keep_both",key));CHECK(guard_calls==1);
+    }
+    /* What a catalog delivers must look like a payload, checksum or not. */
+    seed();seed_repo();stub_sane=0;CHECK(operate(2,key));verify_repo("old bytes");stub_sane=1;
     char abandoned[768],unrelated[768];
     snprintf(abandoned,sizeof(abandoned),"%s/.upload-ABCDEF",PAYLOADS_STORAGE_DIR);write_bytes(abandoned,"orphan");
     snprintf(unrelated,sizeof(unrelated),"%s/.upload-keep",PAYLOADS_STORAGE_DIR);write_bytes(unrelated,"retain");

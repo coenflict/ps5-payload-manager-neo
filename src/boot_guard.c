@@ -41,6 +41,15 @@ static long long monotonic_seconds(void) {
 
 static int same_boot(long a, long b) { return (a > b ? a - b : b - a) <= BOOT_TOLERANCE_SECONDS; }
 
+/* A version as it is stored in the guard file: the characters that separate
+ * pairs and lines are replaced. Versions are compared in this form. */
+static const char *guard_version(const char *version, char out[64]) {
+    snprintf(out, 64, "%s", version ? version : "");
+    for (char *p = out; *p; p++)
+        if ((unsigned char)*p < 32 || *p == 127 || *p == ',' || *p == '|') *p = '_';
+    return out;
+}
+
 /* An empty version is fine: hand-uploaded payloads often have none. */
 static int pair_valid(const char *slot, const char *version) {
     if (!slot || !version || strlen(slot) >= 128 || strlen(version) >= 64 ||
@@ -119,28 +128,35 @@ static void load_guard(TrackedList *previous, int *active, long *boot) {
     free(text);
 }
 
-static int installed_version_is(const char *slot, const char *version) {
-    char dir[640];
+/* What is installed in the slot if it still is this version, else NULL. */
+static SlotMeta *installed_build(const char *slot, const char *version) {
+    char dir[640], installed[64];
     SlotMeta *meta = malloc(sizeof(*meta));
     snprintf(dir, sizeof(dir), "%s/%s", PAYLOADS_STORAGE_DIR, slot);
-    int same = meta && !slot_read_meta(dir, meta) && !strcmp(meta->version, version);
+    if (meta && !slot_read_meta(dir, meta) && !strcmp(guard_version(meta->version, installed), version)) return meta;
+    free(meta);
+    return NULL;
+}
+static int installed_version_is(const char *slot, const char *version) {
+    SlotMeta *meta = installed_build(slot, version);
+    int same = meta != NULL;
     free(meta);
     return same;
 }
 
 static int restore(const char *slot, const char *bad_version) {
-    SlotMeta *restored = malloc(sizeof(*restored));
+    SlotMeta *restored = malloc(sizeof(*restored)), *bad = installed_build(slot, bad_version);
     int rc = -1;
     /* Only undo the exact version that was launched; a manual change wins. */
-    if (restored && installed_version_is(slot, bad_version) && !slot_restore_previous(slot, restored)) {
-        if (bad_version[0]) updater_skip_version(slot, bad_version);
+    if (restored && bad && !slot_restore_previous(slot, restored)) {
+        if (bad->version[0]) updater_skip_version(slot, bad->version, bad->checksum);
         pldmgr_log("[BootGuard] Previous boot stopped after launching %s %s; restored %s.\n", slot,
                    bad_version[0] ? bad_version : "(no version)", restored->version[0] ? restored->version : "previous version");
         pldmgr_notify("Payload Manager\nRestored %s %s after an interrupted boot",
                       restored->name[0] ? restored->name : slot, restored->version);
         rc = 0;
     }
-    free(restored);
+    free(restored); free(bad);
     return rc;
 }
 
@@ -148,6 +164,7 @@ int boot_guard_evaluate(int replaced_running_instance) {
     static TrackedList previous;
     int rolled_back = 0, active = 0;
     long before = 0, now = boot_guard_boot_time();
+    if (slot_install_lock()) return 0; /* always before guard_mutex */
     pthread_mutex_lock(&guard_mutex);
     unproven.count = previous.count = 0;
     load_guard(&previous, &active, &before);
@@ -173,11 +190,13 @@ int boot_guard_evaluate(int replaced_running_instance) {
     launched.count = 0; probation = 0;
     if (active || access(BOOT_GUARD_PATH, F_OK) == 0) write_guard("clean");
     pthread_mutex_unlock(&guard_mutex);
+    slot_install_unlock();
     return rolled_back;
 }
 
 void boot_guard_updated(const char *slot, const char *version) {
-    if (!pair_valid(slot, version)) return;
+    char stored[64];
+    if (!pair_valid(slot, version = guard_version(version, stored))) return;
     pthread_mutex_lock(&guard_mutex);
     load_guard(NULL, NULL, NULL);
     list_put(&unproven, slot, version);
@@ -185,8 +204,25 @@ void boot_guard_updated(const char *slot, const char *version) {
     pthread_mutex_unlock(&guard_mutex);
 }
 
+void boot_guard_renamed(const char *slot, const char *old_version, const char *new_version) {
+    TrackedList *lists[] = { &unproven, &launched };
+    char from[64], to[64];
+    int changed = 0;
+    if (!slot || !strcmp(guard_version(old_version, from), guard_version(new_version, to))) return;
+    pthread_mutex_lock(&guard_mutex);
+    load_guard(NULL, NULL, NULL);
+    for (int k = 0; k < 2; k++) {
+        int i = list_find(lists[k], slot);
+        if (i < 0 || strcmp(lists[k]->items[i].version, from)) continue;
+        list_put(lists[k], slot, to);
+        changed = 1;
+    }
+    if (changed) write_guard(state);
+    pthread_mutex_unlock(&guard_mutex);
+}
+
 void boot_guard_launching(const char *slot) {
-    if (!slot) return;
+    if (!slot || slot_install_lock()) return;
     pthread_mutex_lock(&guard_mutex);
     load_guard(NULL, NULL, NULL);
     int i = list_find(&unproven, slot);
@@ -201,6 +237,7 @@ void boot_guard_launching(const char *slot) {
         write_guard("launching");
     }
     pthread_mutex_unlock(&guard_mutex);
+    slot_install_unlock();
 }
 
 void boot_guard_sequence_done(void) {

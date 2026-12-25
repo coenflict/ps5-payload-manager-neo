@@ -531,17 +531,20 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-updater-') as temp:
         'gate', key, version, source, low, high, text, env=env).stdout.strip().split('|')
     out = gate(ng, 'v1.05', official, 100, 1360)
     check(out[:2] == ['pinned', 'pinned'] and FORK in out[2], out)
-    check(gate(ng, 'v0.1.3', own)[:2] == ['allow', 'allow'], 'auto on the pinned source accepts unknown firmware')
-    check(gate(ng, 'v0.1.3', own, 100, 1360)[:2] == ['incompatible', 'incompatible'])
-    check(gate(ng, 'v0.1.3', own, 0, 0, 'Supports Firmware 1.00-13.60')[:2] == ['incompatible', 'incompatible'])
-    check(gate(ng, 'v0.1.3', own, 1400, 1442, 'Supports Firmware 1.00-13.60')[:2] == ['allow', 'allow'], 'numbers beat the description')
-    settings(ng, skip='v0.1.3')
-    check(gate(ng, 'v0.1.3', own)[:2] == ['allow', 'off'])
-    settings(ng, skip='', policy='off')
-    check(gate(ng, 'v0.1.3', own)[:2] == ['allow', 'off'])
+    # The Payload API installs from the catalog, so it never updates a pinned slot.
+    check(gate(ng, 'v0.1.3', own)[:2] == ['allow', 'pinned'], 'a click on the pinned source accepts unknown firmware')
+    check(gate(ng, 'v0.1.3', own, 100, 1360)[:2] == ['incompatible', 'pinned'])
+    check(gate(ng, 'v0.1.3', own, 0, 0, 'Supports Firmware 1.00-13.60')[:2] == ['incompatible', 'pinned'])
+    check(gate(ng, 'v0.1.3', own, 1400, 1442, 'Supports Firmware 1.00-13.60')[:2] == ['allow', 'pinned'], 'numbers beat the description')
     settings(ng, policy='')
-    out = gate(ng, 'v0.1.3', own, 1400, 1442)
+    settings(smp, skip='1.8')
+    check(gate(smp, '1.8', official)[:2] == ['allow', 'off'])
+    settings(smp, skip='', policy='off')
+    check(gate(smp, '1.8', official)[:2] == ['allow', 'off'])
+    settings(smp, policy='notify')
+    out = gate(smp, '1.8', official)
     check(out[:2] == ['allow', 'held'] and 'approval' in out[2], out)
+    settings(smp, policy='')
     check('policy' not in saved_prefs(ng) and saved_prefs(ng)['repo'] == FORK)
     check(gate(smp, '1.8', official)[:2] == ['allow', 'allow'] and gate(smp, '2.0', official)[:2] == ['allow', 'held'])
     check(gate(smp, '1.8', official, 0, 1200)[:2] == ['incompatible', 'incompatible'])
@@ -601,15 +604,22 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-updater-') as temp:
     check(state['state'] == 'switch' and payload_bytes(upload) == LOCAL, state)
     check(state['latest'] == 'v0.1.2', 'a beta from elsewhere does not opt in to the pinned repository\'s betas')
 
-    # A file written by Neo 0.7.1 loads unchanged; its saved "safe" stays.
+    # A file written by Neo 0.7.1 loads unchanged; its "safe" was the
+    # default written for every payload, not a choice, so kernel payloads ask again.
     before = (data / 'updates.json').read_text()
     old = {'enabled': True, 'budget': 7, 'self_update': False, 'payloads': {
         ng: {'policy': 'safe', 'prerelease': False, 'unverified': False, 'repo': '', 'asset': '', 'skip': 'v9'}}}
     (data / 'updates.json').write_text(json.dumps(old))
     doc, _ = status('status')
     state = items(doc)[ng]
-    check((doc['budget'], doc['self_update'], state['policy'], state['policy_explicit'], state['skip']) == (7, False, 'safe', True, 'v9'), state)
-    check(run('settings', '{}').stdout.strip() == '0' and json.loads((data / 'updates.json').read_text()) == old)
+    check((doc['budget'], doc['self_update'], state['policy'], state['policy_explicit'], state['skip']) == (7, False, 'notify', False, 'v9'), state)
+    check(run('settings', '{}').stdout.strip() == '0')
+    saved = json.loads((data / 'updates.json').read_text())
+    check(saved['version'] == 2 and saved['budget'] == 7 and saved['payloads'][ng]['skip'] == 'v9' and not saved['payloads'][ng].get('policy'), saved)
+    # From then on a chosen "safe" is kept.
+    settings(ng, policy='safe')
+    doc, _ = status('status')
+    check((items(doc)[ng]['policy'], items(doc)[ng]['policy_explicit']) == ('safe', True), items(doc)[ng])
     (data / 'updates.json').write_text(before)
 
     # ── Publish order and archives ────────────────────────────

@@ -18,7 +18,7 @@ typedef enum {
 } UpdateGate;
 
 /* unattended: nonzero for callers that are programs (the payload API), which
- * get the user's policy applied; zero for an explicit click in the UI, which
+ * get the user's policy applied and nothing from a catalog for a pinned slot; zero for an explicit click in the UI, which
  * is only stopped by PINNED and INCOMPATIBLE. reason receives one sentence.
  * installed is NULL for a first install, which only INCOMPATIBLE can stop.
  * PINNED goes before INCOMPATIBLE: the user can force the latter. */

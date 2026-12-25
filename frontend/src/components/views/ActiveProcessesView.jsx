@@ -79,8 +79,8 @@ const ActiveProcessesView = ({ addToast, showConfirm }) => {
     }
 
     showConfirm(
-      t("active_processes.kill_modal_title", "Kill process"),
-      t("active_processes.kill_modal_message", "Are you sure you want to kill {{name}} (PID: {{pid}})?", { name: proc.name, pid: proc.pid }),
+      t("active_processes.kill_modal_title", "Stop process"),
+      t("active_processes.kill_modal_message", "Stop {{name}} (process {{pid}})? It stays off until you launch it again.", { name: proc.name, pid: proc.pid }),
       async () => {
         if (!aliveRef.current) return
         const controller = createRequestScope()
@@ -91,18 +91,18 @@ const ActiveProcessesView = ({ addToast, showConfirm }) => {
           if (controller.aborted) return
           if (res.ok) {
             setProcesses(prev => prev.filter(p => p.pid !== proc.pid));
-            addToast(t("active_processes.kill_success", "Successfully killed {{name}}", { name: proc.name }))
+            addToast(t("active_processes.kill_success", "{{name}} stopped", { name: proc.name }))
             clearTimeout(refreshTimerRef.current);
             refreshTimerRef.current = setTimeout(fetchProcesses, 1000);
           } else {
-            addToast(data.error || t("active_processes.kill_failed", "Failed to kill {{name}}", { name: proc.name }), "error")
+            addToast(data.error || t("active_processes.kill_failed", "Could not stop {{name}}", { name: proc.name }), "error")
           }
         } catch {
           if (controller.aborted) return
-          addToast(t("active_processes.kill_error", "Error killing {{name}}", { name: proc.name }), "error")
+          addToast(t("active_processes.kill_error", "Could not stop {{name}}", { name: proc.name }), "error")
         }
       },
-      t("active_processes.kill_button", "Kill")
+      t("active_processes.kill_button", "Stop"), true
     )
   }
 
@@ -167,9 +167,9 @@ const ActiveProcessesView = ({ addToast, showConfirm }) => {
                     onClick={() => handleKill(p)}
                     disabled={critical}
                     className="disabled:opacity-30"
-                    title={critical ? t("active_processes.cannot_kill_tooltip", "Cannot kill critical process") : t("active_processes.kill_button", "Kill")}
+                    title={critical ? t("active_processes.cannot_kill_tooltip", "Cannot kill critical process") : t("active_processes.kill_button", "Stop")}
                   >
-                    {t("active_processes.kill_button", "Kill")}
+                    {t("active_processes.kill_button", "Stop")}
                   </Button>
                 </div>
               </li>

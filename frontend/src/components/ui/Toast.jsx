@@ -7,9 +7,9 @@ const Toast = ({ message, type = 'success', onClose }) => {
     closeRef.current = onClose
   }, [onClose])
   useEffect(() => {
-    const timer = setTimeout(() => closeRef.current(), 3000)
+    const timer = setTimeout(() => closeRef.current(), type === 'success' ? 5000 : 8000)
     return () => clearTimeout(timer)
-  }, [])
+  }, [type])
 
   return (
     <div role={type === 'success' ? 'status' : 'alert'} className="on-plate shell modal relative shrink-0 flex items-start p-4 rounded-tile pointer-events-auto">

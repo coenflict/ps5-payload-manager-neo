@@ -92,6 +92,8 @@
   "payload_detail.installed_version": "Installed version",
   "payload_detail.firmware_unknown": "Not stated",
   "payload_detail.firmware_ok": "Includes this console ({{firmware}})",
+  "payload_detail.launch": "Launch",
+  "payload_detail.catalog_version": "Version in the catalog",
   "payload_detail.author": "Made by",
   "payload_detail.project": "Project page",
   "payload_detail.file": "File",

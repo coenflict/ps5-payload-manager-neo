@@ -56,13 +56,14 @@ const ManageSourcesView = ({ onBack, ip, addToast, showConfirm }) => {
     if (idx === 0) return
     const src = sources[idx]
     showConfirm(
-      t("manage_sources.remove_title", "Remove Source"),
-      t("manage_sources.remove_message", "Remove \"{{name}}\" from your sources?", { name: src.name }),
+      t("manage_sources.remove_title", "Remove source"),
+      t("manage_sources.remove_message", "Remove \"{{name}}\"? Payloads you installed from it stay.", { name: src.name }),
       () => {
         const updated = sources.filter((_, i) => i !== idx)
         setSources(updated)
         saveSources(updated)
-      }
+      },
+      t("app.dashboard.remove_action", "Remove"), true
     )
   }
 
@@ -92,9 +93,9 @@ const ManageSourcesView = ({ onBack, ip, addToast, showConfirm }) => {
   }
 
   return (
-    <div className="w-full max-w-5xl min-w-0">
+    <div className="w-full min-w-0">
       <PageHeader title={t("manage_sources.title", "Payload sources")} onBack={onBack} backLabel={t("app.buttons.back", "Back")}>
-        {t("manage_sources.intro", "A source is a list of payloads on the internet. Get Payloads shows the payloads of every source below, in this order.")}
+        {t("manage_sources.intro", "A source is a list of payloads on the internet. Get payloads shows the payloads of every source below, in this order.")}
       </PageHeader>
 
       {loading ? (

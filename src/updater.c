@@ -43,6 +43,7 @@
 #ifndef PLDMGR_RETRY_UNIT_MS
 #define PLDMGR_RETRY_UNIT_MS 1000
 #endif
+#define SETTINGS_VERSION 2 /* of updates.json; Neo 0.7 wrote none */
 #define DEFAULT_BUDGET 20
 #define MAX_BUDGET 300
 #define MAX_PREFS 512
@@ -57,6 +58,7 @@ typedef struct {
     char policy[8];   /* auto | safe | notify | off; empty: the default for this payload */
     int prerelease, unverified;
     char repo[256], asset[128], skip[64];
+    char skip_sha256[65]; /* the skipped file, which sources may give another version */
 } Prefs;
 
 typedef struct {
@@ -120,7 +122,7 @@ static int parse_string(const char *start, const char *end, char *out, size_t si
     return json_decode_string(start, end, out, size) || !text_valid(out) ? -1 : 0;
 }
 
-typedef struct { Settings *settings; Prefs *prefs; } ParseContext;
+typedef struct { Settings *settings; long version; } ParseContext;
 
 static int prefs_member(const char *key, const char *start, const char *end, void *context) {
     Prefs *p = context;
@@ -141,6 +143,10 @@ static int prefs_member(const char *key, const char *start, const char *end, voi
     } else if (!strcmp(key, "skip")) {
         if (parse_string(start, end, value, sizeof(p->skip)) || strchr(value, ',')) return -1;
         strcpy(p->skip, value);
+        p->skip_sha256[0] = 0;
+    } else if (!strcmp(key, "skip_sha256")) {
+        if (parse_string(start, end, value, sizeof(value)) || (value[0] && !repository_checksum_valid(value))) return -1;
+        snprintf(p->skip_sha256, sizeof(p->skip_sha256), "%s", value);
     }
     return 0;
 }
@@ -161,6 +167,7 @@ static int payloads_member(const char *key, const char *start, const char *end, 
 static int settings_member(const char *key, const char *start, const char *end, void *context) {
     ParseContext *ctx = context;
     Settings *s = ctx->settings;
+    if (!strcmp(key, "version")) { ctx->version = strtol(start, NULL, 10); return 0; }
     if (!strcmp(key, "enabled")) return parse_bool(start, end, &s->enabled);
     if (!strcmp(key, "self_update")) return parse_bool(start, end, &s->self_update);
     if (!strcmp(key, "budget")) {
@@ -175,9 +182,12 @@ static int settings_member(const char *key, const char *start, const char *end, 
     return 0;
 }
 
-static int apply_settings_json(Settings *s, const char *json, size_t size) {
-    ParseContext ctx = { s, NULL };
-    return json_visit_object(json, json + size, settings_member, &ctx);
+/* version: the file's format version, 0 without one. */
+static int apply_settings_json(Settings *s, const char *json, size_t size, long *version) {
+    ParseContext ctx = { s, 0 };
+    int rc = json_visit_object(json, json + size, settings_member, &ctx);
+    if (version) *version = ctx.version;
+    return rc;
 }
 
 static void load_settings_unlocked(Settings *s) {
@@ -186,20 +196,26 @@ static void load_settings_unlocked(Settings *s) {
     char *json = NULL; size_t size = 0;
     if (read_file_text(UPDATES_CONFIG_PATH, &json, &size)) return;
     Settings parsed = *s;
-    if (apply_settings_json(&parsed, json, size)) {
+    long version;
+    if (apply_settings_json(&parsed, json, size, &version)) {
         pldmgr_log("[Updater] Ignoring unreadable %s; using defaults.\n", UPDATES_CONFIG_PATH);
         free_settings(&parsed);
     } else *s = parsed;
+    /* Neo 0.7 wrote its default "safe" for every slot with any other setting, so
+     * there it says nothing about a choice. For most payloads it still is the
+     * default; kernel payloads now get "notify". */
+    for (size_t i = 0; version < SETTINGS_VERSION && i < s->count; i++)
+        if (!strcmp(s->prefs[i].policy, "safe")) s->prefs[i].policy[0] = 0;
     free(json);
 }
 
 static int save_settings_unlocked(const Settings *s) {
-    size_t capacity = 512 + s->count * (6 * (128 + 256 + 128 + 64) + 256);
+    size_t capacity = 512 + s->count * (6 * (128 + 256 + 128 + 64) + 384);
     char *buf = malloc(capacity);
     if (!buf) return -1;
     JsonListBuilder jb = { buf, capacity, 0, 1, 0 };
-    json_append(&jb, "{\n  \"enabled\": %s,\n  \"budget\": %d,\n  \"self_update\": %s,\n  \"payloads\": {",
-                s->enabled ? "true" : "false", s->budget, s->self_update ? "true" : "false");
+    json_append(&jb, "{\n  \"version\": %d,\n  \"enabled\": %s,\n  \"budget\": %d,\n  \"self_update\": %s,\n  \"payloads\": {",
+                SETTINGS_VERSION, s->enabled ? "true" : "false", s->budget, s->self_update ? "true" : "false");
     for (size_t i = 0; i < s->count; i++) {
         const Prefs *p = &s->prefs[i];
         char slot[6 * 128], repo[6 * 256], asset[6 * 128], skip[6 * 64];
@@ -209,12 +225,13 @@ static int save_settings_unlocked(const Settings *s) {
         json_escape_checked(&jb, p->skip, skip, sizeof(skip));
         /* The default isn't written: older builds reject an empty policy, and a
          * later default should apply to whoever never chose one. */
-        char policy[32] = "";
+        char policy[32] = "", skip_sha[96] = "";
+        if (p->skip_sha256[0]) snprintf(skip_sha, sizeof(skip_sha), ", \"skip_sha256\": \"%s\"", p->skip_sha256);
         if (p->policy[0]) snprintf(policy, sizeof(policy), "\"policy\": \"%s\", ", p->policy);
         json_append(&jb, "%s\n    \"%s\": {%s\"prerelease\": %s, \"unverified\": %s, "
-                         "\"repo\": \"%s\", \"asset\": \"%s\", \"skip\": \"%s\"}",
+                         "\"repo\": \"%s\", \"asset\": \"%s\", \"skip\": \"%s\"%s}",
                     i ? "," : "", slot, policy, p->prerelease ? "true" : "false",
-                    p->unverified ? "true" : "false", repo, asset, skip);
+                    p->unverified ? "true" : "false", repo, asset, skip, skip_sha);
     }
     json_append(&jb, "\n  }\n}\n");
     int rc = jb.error || ensure_dir_recursive(BASE_DATA_DIR) ? -1 : write_file_text(UPDATES_CONFIG_PATH, buf, jb.pos);
@@ -235,14 +252,42 @@ static Prefs prefs_for(const Settings *s, const char *slot) {
     return p;
 }
 
-int updater_skip_version(const char *slot_key, const char *version) {
-    if (!slot_key_valid(slot_key) || !version || strlen(version) >= 64 || strchr(version, ',')) return -1;
+int updater_skip_version(const char *slot_key, const char *version, const char *sha256) {
+    if (!slot_key_valid(slot_key) || !version || strlen(version) >= 64) return -1;
     pthread_mutex_lock(&settings_mutex);
     Settings s;
     load_settings_unlocked(&s);
     Prefs *p = add_prefs(&s, slot_key);
     int rc = -1;
-    if (p) { snprintf(p->skip, sizeof(p->skip), "%s", version); rc = save_settings_unlocked(&s); }
+    if (p) {
+        snprintf(p->skip, sizeof(p->skip), "%s", version);
+        /* Neo 0.7 rejects the whole file over a comma. As a dot it compares equal. */
+        for (char *c = p->skip; *c; c++) if ((unsigned char)*c < 32 || *c == 127 || *c == ',') *c = '.';
+        snprintf(p->skip_sha256, sizeof(p->skip_sha256), "%s", sha256 && repository_checksum_valid(sha256) ? sha256 : "");
+        rc = save_settings_unlocked(&s);
+    }
+    free_settings(&s);
+    pthread_mutex_unlock(&settings_mutex);
+    return rc;
+}
+
+/* Sources spell one version differently ("v1.7", "1.7"), or name one file differently. */
+static int is_skipped(const Prefs *p, const char *version, const char *sha256) {
+    return p->skip[0] && (!slot_version_compare(version, p->skip) || (sha256[0] && !strcasecmp(sha256, p->skip_sha256)));
+}
+
+int updater_move_settings(const char *old_slot, const char *new_slot) {
+    if (!slot_key_valid(old_slot) || !slot_key_valid(new_slot)) return -1;
+    pthread_mutex_lock(&settings_mutex);
+    Settings s;
+    load_settings_unlocked(&s);
+    Prefs *old = find_prefs(&s, old_slot), *stale = find_prefs(&s, new_slot);
+    int rc = 0;
+    if ((old || stale) && old != stale) {
+        if (old) snprintf(old->slot, sizeof(old->slot), "%s", new_slot);
+        if (stale) *stale = s.prefs[--s.count];
+        rc = save_settings_unlocked(&s);
+    }
     free_settings(&s);
     pthread_mutex_unlock(&settings_mutex);
     return rc;
@@ -280,6 +325,7 @@ typedef struct {
     int archive;          /* url is a .zip */
     int switching;        /* replaces a build that came from another source */
     int foreign;          /* pinned to a repository the catalog entry doesn't describe */
+    int guessed;          /* no file of the pinned repository has the name this payload is known by */
     FirmwareRange fw;
 } Candidate;
 
@@ -295,7 +341,6 @@ typedef struct {
 static pthread_mutex_t state_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t state_cond = PTHREAD_COND_INITIALIZER;
 static pthread_mutex_t lifecycle_mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t install_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t worker_thread;
 static int worker_owned, running, cancel_requested, boot_gate, waiters;
 static long long gate_deadline;
@@ -374,7 +419,7 @@ int updater_settings_json(const char *json) {
     Settings old, s;
     load_settings_unlocked(&old);
     load_settings_unlocked(&s);
-    int rc = apply_settings_json(&s, json, strlen(json)) ? CONFIG_INVALID : save_settings_unlocked(&s);
+    int rc = apply_settings_json(&s, json, strlen(json), NULL) ? CONFIG_INVALID : save_settings_unlocked(&s);
     pthread_mutex_unlock(&settings_mutex);
     for (int pass = 0; !rc && pass < 2; pass++) {
         const Settings *from = pass ? &old : &s, *to = pass ? &s : &old;
@@ -514,7 +559,18 @@ static Prefs load_prefs(const char *slot) {
     return p;
 }
 
-typedef struct { int ok; char message[256]; char new_filename[256]; } InstallResult;
+/* Whether the slot still holds the build described by before. */
+static int slot_unchanged(const SlotMeta *before) {
+    char dir[640];
+    SlotMeta *now = malloc(sizeof(*now));
+    snprintf(dir, sizeof(dir), "%s/%s", PAYLOADS_STORAGE_DIR, before->slot_key);
+    int same = now && !slot_read_meta(dir, now) && !strcmp(now->filename, before->filename) &&
+               !strcmp(now->version, before->version) && !strcmp(now->installed_at, before->installed_at);
+    free(now);
+    return same;
+}
+
+typedef struct { int ok; char message[256]; } InstallResult;
 
 static InstallResult install_candidate(const SlotMeta *current, const Candidate *c, const RepoPayload *catalog) {
     InstallResult result = {0};
@@ -567,35 +623,21 @@ static InstallResult install_candidate(const SlotMeta *current, const Candidate 
     localtime_r(&now, &tmv);
     strftime(meta->installed_at, sizeof(meta->installed_at), "%Y-%m-%dT%H:%M:%S%z", &tmv);
     char key[128];
-    /* The user may have pinned or unpinned the payload during the download. */
-    Prefs now_prefs = load_prefs(current->slot_key);
-    if (strcmp(now_prefs.repo, c->repo)) { snprintf(result.message, sizeof(result.message), "Update source changed meanwhile"); goto done; }
-    char dir[640];
-    snprintf(dir, sizeof(dir), "%s/%s", PAYLOADS_STORAGE_DIR, current->slot_key);
-    char installed_path[sizeof(dir) + sizeof(current->filename) + 1], old_hash[65] = "";
-    snprintf(installed_path, sizeof(installed_path), "%s/%s", dir, current->filename);
-    int same_bytes = !compute_sha256_file(installed_path, old_hash) && !strcasecmp(old_hash, hash);
-    SlotMeta *now_meta = malloc(sizeof(*now_meta));
-    pthread_mutex_lock(&install_mutex);
-    int replaced = !now_meta || slot_read_meta(dir, now_meta) || strcmp(now_meta->filename, current->filename) ||
-                   strcmp(now_meta->version, current->version) || strcmp(now_meta->installed_at, current->installed_at);
-    int committed = replaced ? -1 : slot_commit_update(current->slot_key, part, meta, key, sizeof(key));
-    pthread_mutex_unlock(&install_mutex);
-    free(now_meta);
-    if (replaced) { snprintf(result.message, sizeof(result.message), "The payload was changed meanwhile"); goto done; }
-    if (committed) { snprintf(result.message, sizeof(result.message), "Could not store the update"); goto done; }
+    int replaced = 0;
+    if (slot_install_lock()) { snprintf(result.message, sizeof(result.message), "Storage unavailable"); goto done; }
+    /* The user may have pinned, unpinned or replaced the payload during the download. */
+    const char *refused = strcmp(load_prefs(current->slot_key).repo, c->repo) ? "Update source changed meanwhile"
+                        : !slot_unchanged(current) ? "The payload was changed meanwhile"
+                        : slot_commit_update(current->slot_key, part, meta, &replaced, key, sizeof(key)) ? "Could not store the update" : NULL;
+    /* A re-release of the running bytes has nothing new to prove. */
+    if (!refused && replaced) boot_guard_updated(current->slot_key, c->version);
+    else if (!refused) boot_guard_renamed(current->slot_key, current->version, c->version);
+    slot_install_unlock();
+    if (refused) { snprintf(result.message, sizeof(result.message), "%s", refused); goto done; }
     result.ok = 1;
-    snprintf(result.new_filename, sizeof(result.new_filename), "%s", filename);
-    /* Bare-filename list entries keep resolving after the file name changes. */
-    if (strcmp(current->filename, filename)) {
-        config_update_list_entry(AUTOLOAD_CONFIG_PATH, current->filename, current->slot_key);
-        config_update_list_entry(FAVORITES_CONFIG_PATH, current->filename, current->slot_key);
-    }
     snprintf(result.message, sizeof(result.message), "Updated %s → %s (%s)",
              current->version[0] ? current->version : "unknown", c->version,
              !strcmp(c->source, "upstream") ? "upstream release" : "catalog");
-    /* A re-release of the running bytes is already proven. */
-    if (!same_bytes) boot_guard_updated(current->slot_key, c->version);
 done:
     free(meta);
     remove(part);
@@ -683,9 +725,15 @@ static const char *repo_label(const char *repo, char *out, size_t size) {
     return out;
 }
 
+/* The offered file's name when it is only a guess, else NULL. */
+static const char *guessed_file(const Candidate *c) {
+    const char *slash = c->guessed ? strrchr(c->url, '/') : NULL;
+    return slash ? slash + 1 : c->guessed ? c->url : NULL;
+}
+
 /* Why a build must not be installed without the user: the state to show, with
  * its message, or NULL when the policy lets it through. */
-static const char *hold_reason(const char *version, FirmwareRange fw, int switching, const char *installed,
+static const char *hold_reason(const char *version, FirmwareRange fw, int switching, const char *guessed_file, const char *installed,
                                const Prefs *p, int sensitive, char *why, size_t size) {
     int console = firmware_console();
     FirmwareMatch match = firmware_match(fw, console);
@@ -696,6 +744,10 @@ static const char *hold_reason(const char *version, FirmwareRange fw, int switch
         snprintf(why, size, "%s from %s is available; the installed version came from another source", version,
                  repo_label(p->repo, label, sizeof(label)));
         return "switch";
+    }
+    if (guessed_file) {
+        snprintf(why, size, "%s has no file with this payload's name; approve to install %s", version, guessed_file);
+        return "approval";
     }
     if (!strcmp(policy, "notify")) { snprintf(why, size, "%s available", version); return "available"; }
     if (sensitive && match == FIRMWARE_UNKNOWN && (strcmp(p->policy, "auto") || !p->repo[0])) {
@@ -728,6 +780,7 @@ static int newer_than_installed(const Candidate *c, const SlotMeta *meta, const 
 }
 
 typedef struct { char pattern[256], require[128]; } AssetRule;
+#define ANY_ASSET "*" /* a guess: tried last, and only installed with approval */
 
 /* How to recognise this payload among a release's assets, best guess first. */
 static size_t asset_rules(const SlotMeta *meta, const Prefs *p, const RepoPayload *catalog, int from_repo, AssetRule rules[4]) {
@@ -742,7 +795,7 @@ static size_t asset_rules(const SlotMeta *meta, const Prefs *p, const RepoPayloa
         snprintf(rules[n].require, sizeof(rules[n].require), "%s", catalog->asset_pattern);
         n++;
     }
-    if (p->repo[0]) strcpy(rules[n++].pattern, "*");
+    if (p->repo[0]) strcpy(rules[n++].pattern, ANY_ASSET);
     /* An archive the catalog can't be matched with (e.g. .7z): catalog only. */
     else if (!n && !(catalog && catalog->extract_file[0]) &&
              !upstream_derive_pattern(meta->source_direct, meta->version, rules[n].pattern, sizeof(rules[n].pattern))) n++;
@@ -750,14 +803,15 @@ static size_t asset_rules(const SlotMeta *meta, const Prefs *p, const RepoPayloa
 }
 
 /* Newest acceptable release. A pinned repository names its files as it likes:
- * whichever rule finds the most recently published release wins, so a renamed
- * asset doesn't leave the slot behind. */
+ * whichever rule finds the most recently published release wins. When none finds
+ * any, its newest payload may be this one renamed, or an entirely different one. */
 static int find_release(UpstreamSpec *spec, int pinned, const AssetRule *rules, size_t count, int prerelease, long max_age,
                         UpstreamRelease *best, char *pattern, size_t pattern_size, char *error, size_t error_size) {
     UpstreamRelease *other = malloc(sizeof(*other));
     int result = UPSTREAM_NO_RELEASE;
     if (!other) { snprintf(error, error_size, "Out of memory"); return UPSTREAM_ERROR; }
     for (size_t i = 0; i < count; i++) {
+        if (result == UPSTREAM_OK && !strcmp(rules[i].pattern, ANY_ASSET)) break;
         memcpy(spec->pattern, rules[i].pattern, sizeof(spec->pattern));
         memcpy(spec->require, rules[i].require, sizeof(spec->require));
         /* One request per pass: further rules look at the same answer. */
@@ -828,7 +882,7 @@ static void decide(SlotMeta *meta, const Prefs *p, const RepoPayload *catalog, l
         if (rc != UPSTREAM_OK) snprintf(d->note, sizeof(d->note), "%s%s", error[0] ? error : "Upstream unavailable",
                                         rc == UPSTREAM_NO_RELEASE ? "" : "; keeping the installed version");
         else if (!release->sha256[0] && !p->unverified) snprintf(d->note, sizeof(d->note), "Upstream %s publishes no checksum", release->tag);
-        else if (!strcmp(release->tag, p->skip)) snprintf(d->note, sizeof(d->note), "%s is skipped", release->tag);
+        else if (is_skipped(p, release->tag, release->sha256)) snprintf(d->note, sizeof(d->note), "%s is skipped", release->tag);
         else {
             have_up = 1;
             snprintf(up->version, sizeof(up->version), "%s", release->tag);
@@ -841,6 +895,7 @@ static void decide(SlotMeta *meta, const Prefs *p, const RepoPayload *catalog, l
                               release, up->filename, sizeof(up->filename));
             up->archive = upstream_archive_name(release->asset_name);
             up->foreign = pinned && !catalog_own;
+            up->guessed = !p->asset[0] && !strcmp(d->pattern, ANY_ASSET);
             if (up->archive && catalog) {
                 const char *leaf = strrchr(catalog->extract_file, '/');
                 snprintf(up->member, sizeof(up->member), "%s", leaf ? leaf + 1 : catalog->extract_file);
@@ -852,7 +907,7 @@ static void decide(SlotMeta *meta, const Prefs *p, const RepoPayload *catalog, l
     }
     if (pinned && have_repo && !from_repo) recognise_installed(meta, &spec, release, d, &from_repo);
     if (!pinned && catalog && catalog->version[0] && repository_entry_valid(catalog) &&
-        (catalog->checksum[0] || p->unverified) && strcmp(catalog->version, p->skip)) {
+        (catalog->checksum[0] || p->unverified) && !is_skipped(p, catalog->version, catalog->checksum)) {
         have_cat = 1;
         snprintf(cat->version, sizeof(cat->version), "%s", catalog->version);
         snprintf(cat->url, sizeof(cat->url), "%s", catalog->url);
@@ -894,14 +949,19 @@ static void decide(SlotMeta *meta, const Prefs *p, const RepoPayload *catalog, l
 
 /* Record a recognised release, unless the slot was replaced in the meantime. */
 static void save_recognised(const char *dir, const SlotMeta *before, const SlotMeta *meta) {
-    SlotMeta *now = malloc(sizeof(*now));
-    pthread_mutex_lock(&install_mutex);
-    if (!now || slot_read_meta(dir, now) || strcmp(now->filename, before->filename) || strcmp(now->version, before->version) ||
-        strcmp(now->installed_at, before->installed_at) || slot_write_meta(dir, meta))
-        pldmgr_log("[Updater] %s: could not record %s\n", meta->slot_key, meta->version);
-    else pldmgr_log("[Updater] %s: installed file is release %s\n", meta->slot_key, meta->version);
-    pthread_mutex_unlock(&install_mutex);
-    free(now);
+    if (slot_install_lock()) return;
+    int saved = slot_unchanged(before) && !slot_write_meta(dir, meta);
+    if (saved) boot_guard_renamed(meta->slot_key, before->version, meta->version);
+    slot_install_unlock();
+    pldmgr_log(saved ? "[Updater] %s: installed file is release %s\n" : "[Updater] %s: could not record %s\n", meta->slot_key, meta->version);
+}
+
+/* The catalog entry this payload is updated from, 0 or -1. A source the user
+ * removed is no longer used, whatever is still cached of it. */
+static int slot_catalog_entry(const SlotMeta *meta, RepoPayload *out) {
+    char url[1024], name[256];
+    return strcmp(meta->kind, SLOT_KIND_REPO) || sources_find_configured(meta->source_url, url, sizeof(url), name, sizeof(name)) ||
+           sources_cached_entry(url, meta->id, out) ? -1 : 0;
 }
 
 static void process_slot(const char *slot_key, long max_age) {
@@ -911,13 +971,14 @@ static void process_slot(const char *slot_key, long max_age) {
     RepoPayload *catalog = malloc(sizeof(*catalog));
     Decision *d = malloc(sizeof(*d));
     UpstreamRelease *release = malloc(sizeof(*release));
-    Prefs prefs = load_prefs(slot_key);
     if (!meta || !before || !catalog || !d || !release) { set_item(slot_key, "failed", "Out of memory"); goto done; }
     if (slot_read_meta(dir, meta) || !meta->payload_path[0]) { set_item(slot_key, "failed", "Payload not found"); goto done; }
+    /* After the metadata: a restore changes both, and its skip must be seen. */
+    Prefs prefs = load_prefs(slot_key);
     int sensitive = slot_sensitive(&prefs, meta);
     if (!strcmp(prefs.policy, "off")) { set_item(slot_key, "disabled", "Automatic updates are off"); goto done; }
     set_item(slot_key, "checking", "%s", "");
-    int have_catalog = !strcmp(meta->kind, SLOT_KIND_REPO) && !sources_cached_entry(meta->source_url, meta->id, catalog);
+    int have_catalog = !slot_catalog_entry(meta, catalog);
     *before = *meta;
     decide(meta, &prefs, have_catalog ? catalog : NULL, max_age, d, release);
     if (d->adopted) save_recognised(dir, before, meta);
@@ -942,12 +1003,12 @@ static void process_slot(const char *slot_key, long max_age) {
         goto done;
     }
     if (!offered) { set_item(slot_key, "current", "%s", d->note); goto done; }
-    const char *held = hold_reason(d->best.version, d->best.fw, d->best.switching, meta->version, &prefs, sensitive, why, sizeof(why));
+    const char *held = hold_reason(d->best.version, d->best.fw, d->best.switching, guessed_file(&d->best), meta->version, &prefs, sensitive, why, sizeof(why));
     if (held) { set_item(slot_key, held, "%s", why); goto done; }
     set_item(slot_key, "downloading", "Installing %s", d->best.version);
     InstallResult result = install_candidate(meta, &d->best, have_catalog ? catalog : NULL);
     if (!result.ok && d->has_alternate && newer_than_installed(&d->alternate, meta, d->released) &&
-        !hold_reason(d->alternate.version, d->alternate.fw, 0, meta->version, &prefs, sensitive, why, sizeof(why))) {
+        !hold_reason(d->alternate.version, d->alternate.fw, 0, guessed_file(&d->alternate), meta->version, &prefs, sensitive, why, sizeof(why))) {
         pldmgr_log("[Updater] %s: %s; trying %s %s\n", slot_key, result.message, d->alternate.source, d->alternate.version);
         result = install_candidate(meta, &d->alternate, have_catalog ? catalog : NULL);
         if (result.ok) d->best = d->alternate;
@@ -977,7 +1038,6 @@ UpdateGate update_policy_gate(const SlotMeta *installed, const RepoPayload *entr
     Prefs p;
     if (installed) p = load_prefs(installed->slot_key); else default_prefs(&p, "");
     UpstreamSpec pin = {0};
-    int elsewhere = 0;
     if (p.repo[0]) {
         /* An unreadable pin still means "not the catalog". */
         if (upstream_parse_repo(p.repo, &pin) || !entry_in_repo(entry, &pin)) {
@@ -986,13 +1046,17 @@ UpdateGate update_policy_gate(const SlotMeta *installed, const RepoPayload *entr
                      repo_label(p.repo, label, sizeof(label)));
             return UPDATE_GATE_PINNED;
         }
-        elsewhere = !slot_from_repo(installed, &pin);
+        /* The catalog's copy goes by version number, a pin by publish date. */
+        if (unattended) {
+            snprintf(reason, reason_size, "This payload follows its own repository; only Payload Manager updates it");
+            return UPDATE_GATE_PINNED;
+        }
     }
     if (unattended && !strcmp(p.policy, "off")) {
         snprintf(reason, reason_size, "Updates are turned off for this payload");
         return UPDATE_GATE_OFF;
     }
-    if (unattended && entry->version[0] && !strcmp(entry->version, p.skip)) {
+    if (unattended && entry->version[0] && is_skipped(&p, entry->version, entry->checksum)) {
         snprintf(reason, reason_size, "%s is skipped for this payload", entry->version);
         return UPDATE_GATE_OFF;
     }
@@ -1005,7 +1069,7 @@ UpdateGate update_policy_gate(const SlotMeta *installed, const RepoPayload *entr
     }
     if (!unattended || !installed) return UPDATE_GATE_ALLOW;
     int sensitive = slot_sensitive(&p, installed) || firmware_sensitive(entry->id, entry->name, entry->filename);
-    const char *held = hold_reason(entry->version[0] ? entry->version : "The new version", fw, elsewhere, installed->version, &p, sensitive, why, sizeof(why));
+    const char *held = hold_reason(entry->version[0] ? entry->version : "The new version", fw, 0, NULL, installed->version, &p, sensitive, why, sizeof(why));
     if (!held) return UPDATE_GATE_ALLOW;
     if (!strcmp(held, "available")) snprintf(reason, reason_size, "Updates of this payload wait for your approval in Payload Manager");
     else snprintf(reason, reason_size, "%s", why);
@@ -1195,10 +1259,12 @@ static int refresh_catalogs(int probe_ms) {
     int dead = repository_ensure_fresh(0) && !internet_reachable(probe_ms);
     if (dead || slot_list_all(&slots, &count)) return dead ? -1 : 0;
     for (size_t i = 0; i < count && !dead && !is_cancelled(); i++) {
-        if (strcmp(slots[i].kind, SLOT_KIND_REPO) || !slots[i].source_url[0] || is_pldmgr_official_source(slots[i].source_url)) continue;
+        char url[1024], name[256];
+        if (strcmp(slots[i].kind, SLOT_KIND_REPO) || sources_find_configured(slots[i].source_url, url, sizeof(url), name, sizeof(name)) ||
+            is_pldmgr_official_source(url)) continue;
         int seen = 0;
         for (size_t k = 0; k < i; k++) if (!strcmp(slots[k].source_url, slots[i].source_url)) seen = 1;
-        if (!seen) dead = sources_ensure_fresh(slots[i].source_url, 0) && !internet_reachable(probe_ms);
+        if (!seen) dead = sources_ensure_fresh(url, 0) && !internet_reachable(probe_ms);
     }
     slot_free_all(slots);
     return dead ? -1 : 0;
@@ -1449,7 +1515,7 @@ size_t updater_status_json(char *buf, size_t size) {
     return jb.error ? 0 : jb.pos;
 }
 
-int updater_pin_slot(const char *slot_key, const char *repo, const char *asset, bool prerelease) {
+int updater_pin_slot(const char *slot_key, const char *repo, const char *asset, bool prerelease, bool new_slot) {
     UpstreamSpec spec = {0};
     if (!slot_key_valid(slot_key) || !repo || strlen(repo) >= sizeof(((Prefs *)0)->repo) || upstream_parse_repo(repo, &spec) ||
         !asset || strlen(asset) >= sizeof(((Prefs *)0)->asset) || strchr(asset, '/') || !text_valid(asset)) return -1;
@@ -1459,9 +1525,10 @@ int updater_pin_slot(const char *slot_key, const char *repo, const char *asset, 
     Prefs *p = add_prefs(&s, slot_key);
     int rc = -1;
     if (p) {
+        if (new_slot) default_prefs(p, slot_key);
         snprintf(p->repo, sizeof(p->repo), "%s", repo);
         snprintf(p->asset, sizeof(p->asset), "%s", asset);
-        p->prerelease = prerelease; p->skip[0] = 0;
+        p->prerelease = prerelease; p->skip[0] = p->skip_sha256[0] = 0;
         rc = save_settings_unlocked(&s);
     }
     free_settings(&s);
@@ -1520,7 +1587,7 @@ int updater_apply(const char *slot_key, int force, char *out, size_t size) {
                                                                        : "The installed version changed; check for updates again");
         goto done;
     }
-    int have_catalog = !strcmp(meta->kind, SLOT_KIND_REPO) && !sources_cached_entry(meta->source_url, meta->id, catalog);
+    int have_catalog = !slot_catalog_entry(meta, catalog);
     InstallResult result = install_candidate(meta, &candidate, have_catalog ? catalog : NULL);
     if (result.ok) {
         installed_item(slot_key, &candidate, result.message);
@@ -1538,12 +1605,12 @@ int updater_rollback(const char *slot_key, char *out, size_t size) {
     snprintf(dir, sizeof(dir), "%s/%s", PAYLOADS_STORAGE_DIR, slot_key);
     SlotMeta *current = malloc(sizeof(*current)), *restored = malloc(sizeof(*restored));
     int rc = -1;
-    if (!current || !restored || slot_read_meta(dir, current)) { respond(out, size, 0, "Payload not found"); goto done; }
-    pthread_mutex_lock(&install_mutex);
-    int failed = slot_restore_previous(slot_key, restored);
-    pthread_mutex_unlock(&install_mutex);
-    if (failed) { respond(out, size, 0, "No previous version to restore"); goto done; }
-    if (current->version[0]) updater_skip_version(slot_key, current->version);
+    if (!current || !restored || slot_install_lock()) { respond(out, size, 0, "Storage unavailable"); goto done; }
+    const char *failure = slot_read_meta(dir, current) ? "Payload not found"
+                        : slot_restore_previous(slot_key, restored) ? "No previous version to restore" : NULL;
+    if (!failure && current->version[0]) updater_skip_version(slot_key, current->version, current->checksum);
+    slot_install_unlock();
+    if (failure) { respond(out, size, 0, failure); goto done; }
     char message[256];
     snprintf(message, sizeof(message), "Restored %s; %s will not be installed automatically",
              restored->version[0] ? restored->version : "previous version", current->version[0] ? current->version : "the replaced file");

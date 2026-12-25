@@ -47,6 +47,8 @@ static int storage_lock(void) {
     return pthread_mutex_lock(&storage_mutex) ? -1 : 0;
 }
 static void storage_unlock(void) { pthread_mutex_unlock(&storage_mutex); }
+int slot_install_lock(void) { return storage_lock(); }
+void slot_install_unlock(void) { storage_unlock(); }
 
 int slot_mode_valid(const char *mode) {
     return !mode || !mode[0] || !strcmp(mode, "new") ||
@@ -255,6 +257,29 @@ static int same_content(const char *dir, const char *payload) {
     return same;
 }
 
+/* Autoload and favorites may name a payload by file name or absolute path,
+ * which a commit can change; the slot key always finds it. A file name counts
+ * only when it meant this very build: another slot may use the same one. */
+typedef struct { char path[512], filename[256]; } ListedFile;
+static void remember_listed(const char *slot_dir, const char *new_path, ListedFile *out) {
+    SlotMeta *meta = calloc(1, sizeof(*meta));
+    char resolved[512];
+    memset(out, 0, sizeof(*out));
+    if (meta && is_directory(slot_dir) && !slot_read_meta(slot_dir, meta) && strcmp(meta->payload_path, new_path)) {
+        snprintf(out->path, sizeof(out->path), "%s", meta->payload_path);
+        if (!slot_resolve(meta->filename, resolved, sizeof(resolved)) && !strcmp(resolved, meta->payload_path))
+            snprintf(out->filename, sizeof(out->filename), "%s", meta->filename);
+    }
+    free(meta);
+}
+static void follow_listed(const ListedFile *was, const char *key) {
+    const char *names[] = { was->path, was->filename };
+    for (int i = 0; i < 2; i++) if (names[i][0]) {
+        pldmgr_autoload_update_config_entry(names[i], key);
+        pldmgr_favorites_update_entry(names[i], key);
+    }
+}
+
 enum { COMMIT_KEEP_PREVIOUS = 1, COMMIT_REQUIRE_EXISTING = 2, COMMIT_SWAP = 4 };
 static int commit_file(const char *base_key, const char *source, const char *mode, SlotMeta *meta,
                        int check_repo_conflict, int flags, const char *retired_key, int *replaced,
@@ -266,6 +291,7 @@ static int commit_file(const char *base_key, const char *source, const char *mod
     if (storage_lock()) return -1;
     if (storage_recovery_required && slot_storage_recover_impl(0)) { storage_unlock(); return -1; }
     int rc = -1, moved_old = 0, different = 0;
+    ListedFile listed[2] = {{{0}, {0}}};
     char key[128], target[640], parent[640], txn[768] = "", prepared[800], old[800], journal[800], payload[1024];
     if (check_repo_conflict && !strcmp(meta->kind, SLOT_KIND_REPO)) {
         SlotMeta *slots = NULL; size_t count = 0;
@@ -312,12 +338,14 @@ static int commit_file(const char *base_key, const char *source, const char *mod
     snprintf(meta->slot_dir, sizeof(meta->slot_dir), "%s", target);
     snprintf(meta->payload_path, sizeof(meta->payload_path), "%s/%s", target, meta->filename);
     if (slot_write_meta(prepared, meta) || storage_sync_dir(prepared)) goto done;
+    remember_listed(target, meta->payload_path, &listed[0]);
     if (flags & COMMIT_KEEP_PREVIOUS) {
         char replaced_dir[640], older[700];
         snprintf(replaced_dir, sizeof(replaced_dir), "%s", target);
         if (retired_key && storage_key_valid(retired_key)) {
             snprintf(replaced_dir, sizeof(replaced_dir), "%s/%s", PAYLOADS_STORAGE_DIR, retired_key);
             if (!is_directory(replaced_dir)) snprintf(replaced_dir, sizeof(replaced_dir), "%s", target);
+            else remember_listed(replaced_dir, meta->payload_path, &listed[1]);
         }
         if (is_directory(replaced_dir)) {
             different = (flags & COMMIT_SWAP) || !same_content(replaced_dir, payload);
@@ -339,6 +367,7 @@ static int commit_file(const char *base_key, const char *source, const char *mod
     snprintf(out_key, out_size, "%s", key);
     if (replaced) *replaced = different;
     rc = 0;
+    for (int i = 0; i < 2; i++) follow_listed(&listed[i], key);
     if (storage_sync_dir(parent)) {
         pldmgr_log("[PLDMGR] Slot published; directory sync failed for %s\n", key);
         txn[0] = 0; goto done;
@@ -370,10 +399,10 @@ int slot_commit_install(const char *base_key, const char *source, const char *mo
 }
 
 int slot_commit_update(const char *slot_key, const char *source, SlotMeta *meta,
-                       char *out_key, size_t out_size) {
+                       int *replaced, char *out_key, size_t out_size) {
     /* Never resurrect a slot deleted while its update was downloading. */
     return commit_file(slot_key, source, "replace", meta, 0, COMMIT_KEEP_PREVIOUS | COMMIT_REQUIRE_EXISTING,
-                       NULL, NULL, out_key, out_size);
+                       NULL, replaced, out_key, out_size);
 }
 
 int slot_previous_version(const char *slot_key, SlotMeta *out) {

@@ -38,6 +38,7 @@ const reasonFor = (item, firmware, t) => {
     case 'approval':
       if (item.sensitive && !firmware) return t('updates.reason_console', 'The firmware of this console is not known, so nothing that patches the kernel is installed by itself.')
       if (item.sensitive && !range) return t('updates.reason_range', '{{version}} does not say whether it supports firmware {{firmware}}. Install it only if you know that it does.', { version: item.latest, firmware })
+      if (/has no file with/.test(item.message || '')) return item.message
       return t('updates.reason_major', '{{version}} is a new major version. Check what changed before you install it.', { version: item.latest })
     case 'switch':
       return t('updates.reason_switch', 'Your installed build came from elsewhere. Installing {{version}} switches this payload to {{repo}}.',
@@ -261,11 +262,11 @@ export const WaitingItem = ({ item, firmware, busy, actions }) => {
         </div>
         <div className="mt-5 lg:mt-0 lg:col-start-2 lg:row-start-1 flex items-start space-x-3">
           {item.latest ? (
-            <Button look="primary" icon={Download} busy={busy} className="flex-1 min-w-0 lg:order-1 lg:ml-3" onClick={() => actions.apply(item)}>
-              {t('updates.install_version', 'Install {{version}}', { version: item.latest })}
+            <Button look="primary" icon={Download} busy={busy} className="flex-1 min-w-0 lg:min-w-[10rem] lg:order-1 lg:ml-3" onClick={() => actions.apply(item)}>
+              {t('payload_detail.install', 'Install')}
             </Button>
           ) : item.state === 'failed' && (
-            <Button look="primary" className="flex-1 min-w-0 lg:order-1 lg:ml-3" onClick={actions.check}>{t('updates.check_again', 'Check again')}</Button>
+            <Button look="primary" className="flex-1 min-w-0 lg:min-w-[10rem] lg:order-1 lg:ml-3" onClick={actions.check}>{t('updates.check_again', 'Check again')}</Button>
           )}
           <Button aria-expanded={open} aria-controls={open ? id : undefined} className="shrink-0 lg:!ml-0" onClick={() => setOpen(!open)}>
             {open ? t('updates.fewer_options', 'Hide options') : t('updates.options', 'Options')}

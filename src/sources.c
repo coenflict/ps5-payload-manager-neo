@@ -23,6 +23,7 @@
 #include "boot_guard.h"
 #include "firmware.h"
 #include "update_policy.h"
+#include "updater.h"
 
 /* ── Source entry type ─────────────────────────────────────── */
 
@@ -1056,7 +1057,8 @@ static int repo_install(const char *source_url, const char *id,
     int installed_bytes_verified = 0;
     for (int attempt = 0; attempt < 2; attempt++) {
         if ((self_update ? repository_self_update_entry_valid(entry, src.url) : repository_entry_valid(entry)) &&
-            download_to_file(entry->url, part_path) == 0) {
+            download_to_file(entry->url, part_path) == 0 &&
+            (self_update || payload_file_sane(part_path, entry->filename))) {
             char calc[65];
             if (!entry->checksum[0] ||
                 (!compute_sha256_file(part_path, calc) && !strcasecmp(calc, entry->checksum))) {
@@ -1133,10 +1135,23 @@ static int repo_install(const char *source_url, const char *id,
      * explicit new is exclusive, and keep_both also works within one source. */
     const char *commit_mode = mode && mode[0] ? mode : "replace";
     int replaced = 0;
+    if (slot_install_lock()) {
+        free(meta); free(entry); remove(part_path);
+        json_append(&jb, "{\"ok\":false,\"message\":\"Storage unavailable\"}"); return -1;
+    }
+    /* The user may have pinned the payload during the download. */
+    if (install_blocked(replaced_keys, entry, caller, &jb, failure)) {
+        slot_install_unlock();
+        free(meta); free(entry); remove(part_path); return -1;
+    }
+    char target_dir[640];
+    snprintf(target_dir, sizeof(target_dir), "%s/%s", PAYLOADS_STORAGE_DIR, target_slot);
+    int target_existed = !access(target_dir, F_OK);
     int committed = slot_commit_install(target_slot, part_path, commit_mode, meta, !is_mode_replace && !is_mode_keep_both,
                                         replaced_keys[1], &replaced, committed_slot, sizeof(committed_slot));
     free(meta); remove(part_path);
     if (committed) {
+        slot_install_unlock();
         free(entry);
         json_append(&jb, "{\"ok\":false,\"message\":\"Storage commit failed (conflict or I/O error)\"}"); return -1;
     }
@@ -1148,11 +1163,14 @@ static int repo_install(const char *source_url, const char *id,
     if (is_mode_replace && replace_slot && replace_slot[0] && strcmp(replace_slot, target_slot)) {
         int autoload_result = pldmgr_autoload_update_config_entry(replace_slot, target_slot);
         int favorites_result = pldmgr_favorites_update_entry(replace_slot, target_slot);
-        if (autoload_result || favorites_result || slot_delete(replace_slot)) {
+        /* A copy that was already installed here keeps its own settings. */
+        int settings_result = target_existed ? 0 : updater_move_settings(replace_slot, target_slot);
+        if (autoload_result || favorites_result || settings_result || slot_delete(replace_slot)) {
             old_cleanup_failed = 1;
             pldmgr_log("[PLDMGR] New repository slot committed; old slot cleanup incomplete: %s\n", replace_slot);
         }
     }
+    slot_install_unlock();
 
     char sk_e[6 * 128], id_e[6 * 128], ver_e[6 * 64], fn_e[6 * 256];
     json_escape_checked(&jb, target_slot, sk_e, sizeof(sk_e));

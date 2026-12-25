@@ -90,7 +90,7 @@ const AddFromGithub = ({ firmware, showConfirm, onInstalled, onLaunch, onSaveCon
     t('storage_hub.other_firmware_title', 'Install for another firmware?'),
     `${reason}${/[.!?]$/.test(reason) ? '' : '.'} ${t('storage_hub.other_firmware_message', 'It may not work, and a kernel payload can crash the console.')}`,
     () => install(true),
-    t('payload_detail.install_anyway', 'Install anyway')
+    t('payload_detail.install_anyway', 'Install anyway'), true
   )
 
   const addToAutoload = async () => {

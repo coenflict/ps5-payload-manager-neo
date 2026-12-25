@@ -41,22 +41,29 @@ typedef struct SlotMeta {
  * new rejects existing keys, replace preserves old on failure, keep_both
  * selects a unique suffix. out_key must have at least 128 bytes. */
 int slot_mode_valid(const char *mode);
+/* The one lock every install path holds from its last look at the slot and its
+ * settings until the new build is recorded with the crash guard, so autoload
+ * can't launch a build in between. Recursive; the calls below take it too. Take
+ * it before any other module's lock, and never hold it during a download. */
+int slot_install_lock(void);
+void slot_install_unlock(void);
 int slot_commit_file(const char *base_key, const char *source, const char *mode,
                      SlotMeta *meta, int check_repo_conflict, char *out_key, size_t out_size);
 /* A replace retains the replaced payload and metadata in <slot>/.previous for
  * slot_restore_previous. When the bytes are identical there is nothing to go
- * back to, so an older retained version is carried over instead. */
+ * back to, so an older retained version is carried over instead. Autoload and
+ * favorites entries naming the replaced file by name or path get the slot key. */
 #define SLOT_PREVIOUS_DIR ".previous"
-/* slot_commit_file for catalog installs. retired_key (may be NULL) names a slot
+/* slot_commit_file for installs that may replace a build. retired_key (may be NULL) names a slot
  * the caller deletes afterwards because this install takes its place: its build
  * is then the one retained. *replaced becomes 1 when a different build was
  * replaced, which makes the new one unproven for the crash guard. */
 int slot_commit_install(const char *base_key, const char *source, const char *mode,
                         SlotMeta *meta, int check_repo_conflict, const char *retired_key,
                         int *replaced, char *out_key, size_t out_size);
-/* Replace an existing slot in place. */
+/* Replace an existing slot in place; *replaced (may be NULL) as above. */
 int slot_commit_update(const char *slot_key, const char *source, SlotMeta *meta,
-                       char *out_key, size_t out_size);
+                       int *replaced, char *out_key, size_t out_size);
 /* Metadata of the retained version (payload_path points into the backup). */
 int slot_previous_version(const char *slot_key, SlotMeta *out);
 /* Swap the retained version back in; the replaced one becomes the backup. */

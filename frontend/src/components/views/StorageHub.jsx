@@ -334,6 +334,10 @@ const StorageHub = ({
           isInstalling={isDetailInstalling}
           firmware={firmware}
           onDelete={onDelete}
+          onLaunch={slot => {
+            const p = resolvedPayloadData.payload, installed = resolvedPayloadData.statusInfo?.installedSlot
+            onLaunch(slot, { name: p.name, path: installed?.path || p.filename, version: installed?.version || p.version, icon: p.icon })
+          }}
           externalLinkUrl={externalLinkUrl}
           setExternalLinkUrl={setExternalLinkUrl}
           onClose={handleCloseDetail}
@@ -473,7 +477,7 @@ const StorageHub = ({
     <EmptyState icon={Package} title={t("storage_hub.none_installed", "Nothing installed yet")}
       action={<Button look="primary" onClick={() => setTab('catalog')}>{t("storage_hub.browse", "Browse the catalog")}</Button>} />
   ) : (
-    <div className={LIST}>
+    <div className={cn(LIST, 'xl:gap-x-10')}>
       {installedItems.map(row => {
         const { item, entry, update, name } = row
         const version = item.version || t("updates.unknown_version", "unknown version")
@@ -498,7 +502,7 @@ const StorageHub = ({
         return (
           <div key={item.slot} className="flex items-stretch min-w-0" data-installed={item.slot}>
             {open ? <button type="button" className={cn('plate tile', rowClass)} onClick={open}>{content}</button> : <div className={rowClass}>{content}</div>}
-            <IconButton icon={Trash2} look="danger" label={t("storage_hub.remove_name", "Remove {{name}}", { name })} className="ml-1 h-auto border-transparent rounded-tile"
+            <IconButton icon={Trash2} look="quiet" label={t("storage_hub.remove_name", "Remove {{name}}", { name })} className="ml-2 h-auto rounded-tile"
               onClick={() => onDelete(item.slot, name)} />
           </div>
         )
