@@ -162,8 +162,8 @@ int github_install_json(const char *request, char *out, size_t size) {
     json(out, size, bad ? "{\"ok\":false,\"message\":\"stub\"}" : "{\"ok\":true,\"slot\":\"local/test\"}");
     return bad ? -1 : 0;
 }
-int updater_apply(const char *slot, char *out, size_t size) {
-    test_mutation_calls++; json(out, size, "{\"ok\":false,\"message\":\"stub\"}"); return slot ? 0 : -1;
+int updater_apply(const char *slot, int force, char *out, size_t size) {
+    (void)force; test_mutation_calls++; json(out, size, "{\"ok\":false,\"message\":\"stub\"}"); return slot ? 0 : -1;
 }
 int updater_rollback(const char *slot, char *out, size_t size) {
     test_mutation_calls++; json(out, size, "{\"ok\":false,\"message\":\"stub\"}"); return slot ? 0 : -1;

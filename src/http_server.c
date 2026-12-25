@@ -946,9 +946,10 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
         return send_response(conn, rc < 0 ? MHD_HTTP_INTERNAL_SERVER_ERROR : MHD_HTTP_OK, resp);
     } else if (strcmp(url, ROUTE_UPDATES_APPLY) == 0 || strcmp(url, ROUTE_UPDATES_ROLLBACK) == 0) {
         const char *slot = MHD_lookup_connection_value(conn, MHD_GET_ARGUMENT_KIND, "slot");
+        const char *force = MHD_lookup_connection_value(conn, MHD_GET_ARGUMENT_KIND, "force");
         char json_resp[1024];
         int rc = strcmp(url, ROUTE_UPDATES_APPLY) == 0
-            ? updater_apply(slot, json_resp, sizeof(json_resp))
+            ? updater_apply(slot, force && !strcmp(force, "1"), json_resp, sizeof(json_resp))
             : updater_rollback(slot, json_resp, sizeof(json_resp));
         if (!json_resp[0]) return send_request_error(conn, MHD_HTTP_INTERNAL_SERVER_ERROR, "JSON serialization failed or exceeds the size limit");
         resp = create_buffer_response(strlen(json_resp), (void *)json_resp, MHD_RESPMEM_MUST_COPY);

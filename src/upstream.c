@@ -85,7 +85,7 @@ static int payload_extension(const char *name) {
     return dot && (!strcasecmp(dot, ".elf") || !strcasecmp(dot, ".bin"));
 }
 
-static int archive_extension(const char *name) {
+int upstream_archive_name(const char *name) {
     const char *dot = strrchr(name, '.');
     return dot && !strcasecmp(dot, ".zip");
 }
@@ -98,7 +98,7 @@ static const char *last_case_occurrence(const char *haystack, const char *needle
     return NULL;
 }
 
-int upstream_derive_pattern(const char *asset, const char *version, char *out, size_t size) {
+static int derive_pattern(const char *asset, const char *version, int archive, char *out, size_t size) {
     if (!asset || !out || !size) return -1;
     out[0] = 0;
     const char *slash = strrchr(asset, '/');
@@ -107,7 +107,8 @@ int upstream_derive_pattern(const char *asset, const char *version, char *out, s
     char file[256];
     if (!length || length >= sizeof(file)) return -1;
     memcpy(file, name, length); file[length] = 0;
-    if (strchr(file, '*') || strchr(file, '%') || !payload_extension(file)) return -1;
+    if (strchr(file, '*') || strchr(file, '%') ||
+        !(archive ? upstream_archive_name(file) : payload_extension(file))) return -1;
     const char *at = NULL; size_t cut = 0;
     if (version && version[0]) {
         if ((at = last_case_occurrence(file, version))) cut = strlen(version);
@@ -118,6 +119,14 @@ int upstream_derive_pattern(const char *asset, const char *version, char *out, s
                      : snprintf(out, size, "%s", file);
     if (written < 0 || (size_t)written >= size) { out[0] = 0; return -1; }
     return 0;
+}
+
+int upstream_derive_pattern(const char *asset, const char *version, char *out, size_t size) {
+    return derive_pattern(asset, version, 0, out, size);
+}
+
+int upstream_derive_archive_pattern(const char *asset, const char *version, char *out, size_t size) {
+    return derive_pattern(asset, version, 1, out, size);
 }
 
 int upstream_glob_match(const char *pattern, const char *name) {
@@ -143,6 +152,22 @@ int upstream_api_url(const UpstreamSpec *spec, char *out, size_t size) {
         n = snprintf(out, size, "%s/api/v1/repos/%s/%s/releases?limit=20", spec->base, spec->owner, spec->repo);
     if (n < 0 || (size_t)n >= size) { out[0] = 0; return -1; }
     return 0;
+}
+
+int upstream_same_repo(const UpstreamSpec *a, const UpstreamSpec *b) {
+    return a->kind == b->kind && !strcasecmp(a->owner, b->owner) && !strcasecmp(a->repo, b->repo) &&
+           (a->kind != UPSTREAM_GITEA || !strcasecmp(a->base, b->base));
+}
+
+int upstream_releases_url(const UpstreamSpec *spec, char *out, size_t size) {
+    int n = snprintf(out, size, "%s/%s/%s/releases", spec->kind == UPSTREAM_GITHUB ? "https://github.com" : spec->base, spec->owner, spec->repo);
+    if (n < 0 || (size_t)n >= size) { out[0] = 0; return -1; }
+    return 0;
+}
+
+int upstream_url_in_repo(const UpstreamSpec *spec, const char *url) {
+    UpstreamSpec other = {0};
+    return url && !strncasecmp(url, "http", 4) && !upstream_parse_repo(url, &other) && upstream_same_repo(spec, &other);
 }
 
 int upstream_version_is_prerelease(const char *version) {
@@ -251,7 +276,7 @@ static int read_asset(const char *start, const char *end, UpstreamAsset *asset) 
     if (*start != '{' || json_extract_string(start, end, "name", asset->name, sizeof(asset->name)) ||
         json_extract_string(start, end, "browser_download_url", asset->url, sizeof(asset->url)) ||
         (strncasecmp(asset->url, "https://", 8) && strncasecmp(asset->url, "http://", 7))) return 0;
-    int kind = payload_extension(asset->name) ? 1 : archive_extension(asset->name) ? 2 : 0;
+    int kind = payload_extension(asset->name) ? 1 : upstream_archive_name(asset->name) ? 2 : 0;
     if (!kind) return 0;
     if (!json_extract_string(start, end, "digest", digest, sizeof(digest)) &&
         !strncasecmp(digest, "sha256:", 7) && strlen(digest + 7) == 64 && repository_checksum_valid(digest + 7)) {
@@ -393,6 +418,47 @@ int upstream_select_release(const char *json, size_t size, const UpstreamSpec *s
                             int allow_prerelease, UpstreamRelease *out) {
     if (!json || !spec || !out || !spec->pattern[0]) return -1;
     return select_release(json, size, spec, allow_prerelease, out);
+}
+
+typedef struct {
+    const char *tag, *sha256, *url;
+    UpstreamAsset asset;
+    int exact, found;
+    UpstreamRelease *candidate, *best;
+} LookupScan;
+
+static int lookup_asset(const char *start, const char *end, void *context) {
+    LookupScan *scan = context;
+    if (scan->asset.name[0]) return 0;
+    if (!read_asset(start, end, &scan->asset) ||
+        !((scan->sha256 && scan->sha256[0] && !strcasecmp(scan->asset.sha256, scan->sha256)) ||
+          (scan->url && scan->url[0] && !strcasecmp(scan->asset.url, scan->url)))) memset(&scan->asset, 0, sizeof(scan->asset));
+    return 0;
+}
+
+static int lookup_release(const char *start, const char *end, void *context) {
+    LookupScan *scan = context;
+    ReleaseFields fields;
+    int skip = read_release(start, end, &fields, scan->candidate);
+    if (skip || scan->exact) return skip < 0 ? -1 : 0;
+    UpstreamRelease *release = scan->candidate;
+    if (scan->tag && scan->tag[0]) {
+        /* "1.7" in a catalog is the release tagged "v1.7", unless "1.7" exists too. */
+        scan->exact = !strcmp(release->tag, scan->tag);
+        if (!scan->exact && (scan->found || slot_version_compare(release->tag, scan->tag))) return 0;
+    } else {
+        memset(&scan->asset, 0, sizeof(scan->asset));
+        if (scan->found || !fields.assets_start || json_visit_array(fields.assets_start, fields.assets_end, lookup_asset, scan) ||
+            !scan->asset.name[0]) return 0;
+        memcpy(release->asset_name, scan->asset.name, sizeof(release->asset_name));
+        memcpy(release->asset_url, scan->asset.url, sizeof(release->asset_url));
+        memcpy(release->sha256, scan->asset.sha256, sizeof(release->sha256));
+        release->size = scan->asset.size;
+    }
+    release_firmware(start, end, &release->fw);
+    *scan->best = *release;
+    scan->found = 1;
+    return 0;
 }
 
 /* ── Cached, conditional lookup ───────────────────────────── */
@@ -554,6 +620,32 @@ int upstream_check(const UpstreamSpec *spec, int allow_prerelease, long max_age,
     rc = upstream_select_release(json, size, spec, allow_prerelease, out);
     free(json);
     return rc < 0 ? UPSTREAM_ERROR : rc;
+}
+
+int upstream_lookup(const UpstreamSpec *spec, const char *cache_dir, const char *tag,
+                    const char *sha256, const char *url, UpstreamRelease *out) {
+    char api[640], body[512], meta[512];
+    memset(out, 0, sizeof(*out));
+    if (upstream_api_url(spec, api, sizeof(api))) return -1;
+    cache_paths(cache_dir, api, body, meta);
+    size_t size = 0;
+    char *json = read_cached(body, &size);
+    LookupScan *scan = calloc(1, sizeof(*scan));
+    if (scan) { scan->tag = tag; scan->sha256 = sha256; scan->url = url; scan->best = out; scan->candidate = malloc(sizeof(*out)); }
+    int rc = !json || !scan || !scan->candidate || scan_releases(json, size, lookup_release, scan) || !scan->found ? -1 : 0;
+    if (rc) memset(out, 0, sizeof(*out));
+    if (scan) free(scan->candidate);
+    free(scan); free(json);
+    return rc;
+}
+
+void upstream_expire(const UpstreamSpec *spec, const char *cache_dir) {
+    char api[640], body[512], meta[512], etag[256];
+    long checked = 0;
+    if (upstream_api_url(spec, api, sizeof(api))) return;
+    cache_paths(cache_dir, api, body, meta);
+    read_meta(meta, etag, sizeof(etag), &checked);
+    if (checked) write_meta(meta, etag, 0);
 }
 
 int upstream_inspect(const char *repo, bool prerelease, UpstreamRelease *out, char *error, size_t error_size) {

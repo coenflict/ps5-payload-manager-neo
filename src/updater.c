@@ -1,6 +1,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <netdb.h>
 #include <poll.h>
 #include <pthread.h>
@@ -16,16 +17,19 @@
 #include <unistd.h>
 
 #include "updater.h"
+#include "update_policy.h"
 #include "upstream.h"
 #include "boot_guard.h"
 #include "channel.h"
 #include "config.h"
+#include "firmware.h"
 #include "json_helpers.h"
 #include "pldmgr.h"
 #include "repository.h"
 #include "sha256.h"
 #include "slot.h"
 #include "sources.h"
+#include "unzip.h"
 
 #ifndef PLDMGR_NETWORK_WAIT_MS
 #define PLDMGR_NETWORK_WAIT_MS 5000
@@ -50,7 +54,7 @@
 
 typedef struct {
     char slot[128];
-    char policy[8];   /* auto | safe | notify | off */
+    char policy[8];   /* auto | safe | notify | off; empty: the default for this payload */
     int prerelease, unverified;
     char repo[256], asset[128], skip[64];
 } Prefs;
@@ -77,8 +81,19 @@ static int text_valid(const char *s) {
 static void default_prefs(Prefs *p, const char *slot) {
     memset(p, 0, sizeof(*p));
     snprintf(p->slot, sizeof(p->slot), "%s", slot ? slot : "");
-    strcpy(p->policy, "safe");
 }
+/* Kernel payloads can panic the console on the wrong firmware, so without an
+ * explicit choice their updates are only announced. A slot may have a neutral
+ * name while the repository it follows doesn't. */
+static int prefs_sensitive(const Prefs *p, const char *id, const char *name, const char *filename) {
+    return firmware_sensitive(id, name, filename) || (p->repo[0] && firmware_sensitive(p->repo, NULL, NULL));
+}
+static int slot_sensitive(const Prefs *p, const SlotMeta *meta) {
+    const char *leaf = strchr(meta->slot_key, '/');
+    return prefs_sensitive(p, meta->id[0] ? meta->id : leaf ? leaf + 1 : "", meta->name, meta->filename);
+}
+static const char *default_policy(int sensitive) { return sensitive ? "notify" : "safe"; }
+static const char *effective_policy(const Prefs *p, int sensitive) { return p->policy[0] ? p->policy : default_policy(sensitive); }
 static Prefs *find_prefs(Settings *s, const char *slot) {
     for (size_t i = 0; i < s->count; i++) if (!strcmp(s->prefs[i].slot, slot)) return &s->prefs[i];
     return NULL;
@@ -111,7 +126,7 @@ static int prefs_member(const char *key, const char *start, const char *end, voi
     Prefs *p = context;
     char value[256];
     if (!strcmp(key, "policy")) {
-        if (parse_string(start, end, value, sizeof(value)) || !policy_valid(value)) return -1;
+        if (parse_string(start, end, value, sizeof(value)) || (value[0] && !policy_valid(value))) return -1;
         strcpy(p->policy, value);
     } else if (!strcmp(key, "prerelease")) return parse_bool(start, end, &p->prerelease);
     else if (!strcmp(key, "unverified")) return parse_bool(start, end, &p->unverified);
@@ -192,9 +207,13 @@ static int save_settings_unlocked(const Settings *s) {
         json_escape_checked(&jb, p->repo, repo, sizeof(repo));
         json_escape_checked(&jb, p->asset, asset, sizeof(asset));
         json_escape_checked(&jb, p->skip, skip, sizeof(skip));
-        json_append(&jb, "%s\n    \"%s\": {\"policy\": \"%s\", \"prerelease\": %s, \"unverified\": %s, "
+        /* The default isn't written: older builds reject an empty policy, and a
+         * later default should apply to whoever never chose one. */
+        char policy[32] = "";
+        if (p->policy[0]) snprintf(policy, sizeof(policy), "\"policy\": \"%s\", ", p->policy);
+        json_append(&jb, "%s\n    \"%s\": {%s\"prerelease\": %s, \"unverified\": %s, "
                          "\"repo\": \"%s\", \"asset\": \"%s\", \"skip\": \"%s\"}",
-                    i ? "," : "", slot, p->policy, p->prerelease ? "true" : "false",
+                    i ? "," : "", slot, policy, p->prerelease ? "true" : "false",
                     p->unverified ? "true" : "false", repo, asset, skip);
     }
     json_append(&jb, "\n  }\n}\n");
@@ -214,17 +233,6 @@ static Prefs prefs_for(const Settings *s, const char *slot) {
     for (size_t i = 0; i < s->count; i++) if (!strcmp(s->prefs[i].slot, slot)) return s->prefs[i];
     default_prefs(&p, slot);
     return p;
-}
-
-int updater_settings_json(const char *json) {
-    if (!json || !json[0]) return CONFIG_INVALID;
-    pthread_mutex_lock(&settings_mutex);
-    Settings s;
-    load_settings_unlocked(&s);
-    int rc = apply_settings_json(&s, json, strlen(json)) ? CONFIG_INVALID : save_settings_unlocked(&s);
-    free_settings(&s);
-    pthread_mutex_unlock(&settings_mutex);
-    return rc;
 }
 
 int updater_skip_version(const char *slot_key, const char *version) {
@@ -263,12 +271,22 @@ int updater_pinned_slots(const char *repo, UpdaterPin **out, size_t *count) {
 /* ── Pass state ───────────────────────────────────────────── */
 
 typedef struct {
-    char version[64], url[1024], sha256[65], filename[256], published[16], source[12];
+    char version[64], url[1024], sha256[65], filename[256], source[12];
+    char published[32];   /* date shown with the version; the catalog's own text for catalog builds */
+    char released[32];    /* publish time, only when it decides which build is newer */
+    char installed[64];   /* version this offer was compared with */
+    char repo[256];       /* the slot's repository pin when the offer was made */
+    char member[256];     /* wanted file inside an archive, empty for the only payload */
+    int archive;          /* url is a .zip */
+    int switching;        /* replaces a build that came from another source */
+    int foreign;          /* pinned to a repository the catalog entry doesn't describe */
+    FirmwareRange fw;
 } Candidate;
 
 typedef struct {
     char slot[128], name[128], installed[64], latest[64], source[12];
-    char upstream[256], pattern[256], state[16], message[160];
+    char upstream[256], pattern[256], state[16], message[256];
+    FirmwareRange fw;  /* of the installed build */
     char entry[512]; /* autoload entry resolved to this slot when the pass began */
     int autoload, done, has_candidate;
     Candidate candidate;
@@ -320,6 +338,57 @@ static void finish_item(const char *slot) {
     if (item) item->done = 1;
     pthread_cond_broadcast(&state_cond);
     pthread_mutex_unlock(&state_mutex);
+}
+
+static void installed_item(const char *slot, const Candidate *c, const char *message) {
+    set_item(slot, "updated", "%s", message);
+    pthread_mutex_lock(&state_mutex);
+    Item *item = find_item_locked(slot);
+    if (item) {
+        item->has_candidate = 0;
+        item->fw = c->fw;
+        snprintf(item->installed, sizeof(item->installed), "%s", c->version);
+    }
+    pthread_mutex_unlock(&state_mutex);
+}
+
+/* An offer made under other source settings must not be installable any more. */
+static void drop_offer(const char *slot) {
+    pthread_mutex_lock(&state_mutex);
+    Item *item = find_item_locked(slot);
+    if (item && item->done) {
+        item->has_candidate = 0;
+        snprintf(item->state, sizeof(item->state), "idle");
+        snprintf(item->message, sizeof(item->message), "Update source changed; it is used from the next check on");
+    }
+    pthread_mutex_unlock(&state_mutex);
+}
+
+static int same_tracking(const Prefs *a, const Prefs *b) {
+    return !strcmp(a->repo, b->repo) && !strcmp(a->asset, b->asset) && a->prerelease == b->prerelease && a->unverified == b->unverified;
+}
+
+int updater_settings_json(const char *json) {
+    if (!json || !json[0]) return CONFIG_INVALID;
+    pthread_mutex_lock(&settings_mutex);
+    Settings old, s;
+    load_settings_unlocked(&old);
+    load_settings_unlocked(&s);
+    int rc = apply_settings_json(&s, json, strlen(json)) ? CONFIG_INVALID : save_settings_unlocked(&s);
+    pthread_mutex_unlock(&settings_mutex);
+    for (int pass = 0; !rc && pass < 2; pass++) {
+        const Settings *from = pass ? &old : &s, *to = pass ? &s : &old;
+        for (size_t i = 0; i < from->count; i++) {
+            Prefs other = prefs_for(to, from->prefs[i].slot);
+            if (same_tracking(&from->prefs[i], &other)) continue;
+            drop_offer(from->prefs[i].slot);
+            UpstreamSpec spec = {0};
+            if (!pass && strcmp(from->prefs[i].repo, other.repo) && from->prefs[i].repo[0] && !upstream_parse_repo(from->prefs[i].repo, &spec))
+                upstream_expire(&spec, UPSTREAM_CACHE_DIR);
+        }
+    }
+    free_settings(&old); free_settings(&s);
+    return rc;
 }
 
 /* ── Autoload entries → slots ─────────────────────────────── */
@@ -400,45 +469,81 @@ static int filename_valid(const char *name) {
 /* Mirror-style "<name>_<version><ext>" keeps installed files recognisable. */
 static void upstream_filename(const char *base, const UpstreamRelease *release, char *out, size_t size) {
     char name[96], version[64];
-    const char *ext = strrchr(release->asset_name, '.');
+    int archive = upstream_archive_name(release->asset_name); /* the real extension follows after extraction */
+    const char *ext = archive ? ".elf" : strrchr(release->asset_name, '.');
     safe_component(base, name, sizeof(name));
     safe_component(release->tag, version, sizeof(version));
     snprintf(out, size, "%s_%s%s", name[0] ? name : "payload", version, ext ? ext : ".elf");
-    if (!filename_valid(out)) snprintf(out, size, "%s", release->asset_name);
+    if (!filename_valid(out) && !archive) snprintf(out, size, "%s", release->asset_name);
 }
 
-typedef struct { int ok; char message[160]; char new_filename[256]; } InstallResult;
+static int temporary_file(char *path, size_t size) {
+    snprintf(path, size, "%s/.download-XXXXXX", PAYLOADS_STORAGE_DIR);
+    int fd = mkstemp(path);
+    if (fd < 0) { path[0] = 0; return -1; }
+    if (close(fd)) { remove(path); path[0] = 0; return -1; }
+    return 0;
+}
+
+/* Replace the verified archive at part by the payload inside it. */
+static int unpack_candidate(const Candidate *c, char *part, size_t part_size, char *filename, size_t filename_size,
+                            char *message, size_t message_size) {
+    char unpacked[640], name[256] = "", error[128] = "";
+    if (temporary_file(unpacked, sizeof(unpacked))) { snprintf(message, message_size, "Storage unavailable"); return -1; }
+    int rc = unzip_payload(part, c->member, unpacked, PLDMGR_PAYLOAD_DOWNLOAD_LIMIT, name, sizeof(name), error, sizeof(error));
+    /* The catalog's file name may carry a version; an only payload is no guess. */
+    if (rc && c->member[0]) rc = unzip_payload(part, "", unpacked, PLDMGR_PAYLOAD_DOWNLOAD_LIMIT, name, sizeof(name), error, sizeof(error));
+    if (rc) {
+        remove(unpacked);
+        snprintf(message, message_size, "Archive not usable: %s", error[0] ? error : "no payload inside");
+        return -1;
+    }
+    remove(part);
+    snprintf(part, part_size, "%s", unpacked);
+    const char *ext = strrchr(name, '.');
+    char *dot = strrchr(filename, '.');
+    if (ext && !strcasecmp(ext, ".bin") && dot) snprintf(dot, filename_size - (size_t)(dot - filename), ".bin");
+    return 0;
+}
+
+static Prefs load_prefs(const char *slot) {
+    Settings settings;
+    load_settings(&settings);
+    Prefs p = prefs_for(&settings, slot);
+    free_settings(&settings);
+    return p;
+}
+
+typedef struct { int ok; char message[256]; char new_filename[256]; } InstallResult;
 
 static InstallResult install_candidate(const SlotMeta *current, const Candidate *c, const RepoPayload *catalog) {
     InstallResult result = {0};
-    if (!filename_valid(c->filename)) { snprintf(result.message, sizeof(result.message), "Invalid payload file name"); return result; }
+    char filename[256];
+    snprintf(filename, sizeof(filename), "%s", c->filename);
+    if (!filename_valid(filename)) { snprintf(result.message, sizeof(result.message), "Invalid payload file name"); return result; }
     char part[640];
     if (ensure_dir_recursive(PAYLOADS_STORAGE_DIR)) { snprintf(result.message, sizeof(result.message), "Storage unavailable"); return result; }
-    snprintf(part, sizeof(part), "%s/.download-XXXXXX", PAYLOADS_STORAGE_DIR);
-    int fd = mkstemp(part);
-    if (fd < 0 || close(fd)) {
-        if (fd >= 0) remove(part);
-        snprintf(result.message, sizeof(result.message), "Storage unavailable");
-        return result;
-    }
+    if (temporary_file(part, sizeof(part))) { snprintf(result.message, sizeof(result.message), "Storage unavailable"); return result; }
     char hash[65] = "";
     SlotMeta *meta = NULL;
     if (download_to_file(c->url, part)) { snprintf(result.message, sizeof(result.message), "Download failed"); goto done; }
     if (compute_sha256_file(part, hash) || (c->sha256[0] && strcasecmp(hash, c->sha256))) {
         snprintf(result.message, sizeof(result.message), "Checksum mismatch; download discarded"); goto done;
     }
-    if (!payload_file_sane(part, c->filename)) {
+    if (c->archive && unpack_candidate(c, part, sizeof(part), filename, sizeof(filename), result.message, sizeof(result.message))) goto done;
+    if (c->archive && compute_sha256_file(part, hash)) { snprintf(result.message, sizeof(result.message), "Storage unavailable"); goto done; }
+    if (!payload_file_sane(part, filename)) {
         snprintf(result.message, sizeof(result.message), "Downloaded file is not a PS5 payload"); goto done;
     }
     meta = malloc(sizeof(*meta));
     if (!meta) { snprintf(result.message, sizeof(result.message), "Out of memory"); goto done; }
     *meta = *current;
-    snprintf(meta->filename, sizeof(meta->filename), "%s", c->filename);
+    snprintf(meta->filename, sizeof(meta->filename), "%s", filename);
     snprintf(meta->version, sizeof(meta->version), "%s", c->version);
     snprintf(meta->checksum, sizeof(meta->checksum), "%s", hash);
     snprintf(meta->url, sizeof(meta->url), "%s", c->url);
     if (c->published[0]) snprintf(meta->last_update, sizeof(meta->last_update), "%s", c->published);
-    if (catalog && !strcmp(c->source, "catalog")) {
+    if (catalog && !c->foreign && !strcmp(c->source, "catalog")) {
         snprintf(meta->name, sizeof(meta->name), "%s", catalog->name);
         snprintf(meta->last_update, sizeof(meta->last_update), "%s", catalog->last_update);
         snprintf(meta->source, sizeof(meta->source), "%s", catalog->source);
@@ -449,6 +554,10 @@ static InstallResult install_candidate(const SlotMeta *current, const Candidate 
         snprintf(meta->details_url, sizeof(meta->details_url), "%s", catalog->details_url);
     } else if (!strcmp(c->source, "upstream")) {
         snprintf(meta->source_direct, sizeof(meta->source_direct), "%s", c->url);
+        UpstreamSpec pin = {0};
+        if (c->repo[0] && !upstream_parse_repo(c->repo, &pin)) upstream_releases_url(&pin, meta->source, sizeof(meta->source));
+        /* The catalog's text (supported firmware, author) is about another build. */
+        if (c->foreign) meta->description[0] = meta->author[0] = meta->details_url[0] = 0;
     }
     if (!strcmp(meta->kind, SLOT_KIND_LOCAL)) {
         snprintf(meta->origin, sizeof(meta->origin), "upstream");
@@ -458,20 +567,31 @@ static InstallResult install_candidate(const SlotMeta *current, const Candidate 
     localtime_r(&now, &tmv);
     strftime(meta->installed_at, sizeof(meta->installed_at), "%Y-%m-%dT%H:%M:%S%z", &tmv);
     char key[128];
+    /* The user may have pinned or unpinned the payload during the download. */
+    Prefs now_prefs = load_prefs(current->slot_key);
+    if (strcmp(now_prefs.repo, c->repo)) { snprintf(result.message, sizeof(result.message), "Update source changed meanwhile"); goto done; }
+    char dir[640];
+    snprintf(dir, sizeof(dir), "%s/%s", PAYLOADS_STORAGE_DIR, current->slot_key);
+    SlotMeta *now_meta = malloc(sizeof(*now_meta));
     pthread_mutex_lock(&install_mutex);
-    int committed = slot_commit_update(current->slot_key, part, meta, key, sizeof(key));
+    int replaced = !now_meta || slot_read_meta(dir, now_meta) || strcmp(now_meta->filename, current->filename) ||
+                   strcmp(now_meta->version, current->version) || strcmp(now_meta->installed_at, current->installed_at);
+    int committed = replaced ? -1 : slot_commit_update(current->slot_key, part, meta, key, sizeof(key));
     pthread_mutex_unlock(&install_mutex);
+    free(now_meta);
+    if (replaced) { snprintf(result.message, sizeof(result.message), "The payload was changed meanwhile"); goto done; }
     if (committed) { snprintf(result.message, sizeof(result.message), "Could not store the update"); goto done; }
     result.ok = 1;
-    snprintf(result.new_filename, sizeof(result.new_filename), "%s", c->filename);
+    snprintf(result.new_filename, sizeof(result.new_filename), "%s", filename);
     /* Bare-filename list entries keep resolving after the file name changes. */
-    if (strcmp(current->filename, c->filename)) {
+    if (strcmp(current->filename, filename)) {
         config_update_list_entry(AUTOLOAD_CONFIG_PATH, current->filename, current->slot_key);
         config_update_list_entry(FAVORITES_CONFIG_PATH, current->filename, current->slot_key);
     }
     snprintf(result.message, sizeof(result.message), "Updated %s → %s (%s)",
              current->version[0] ? current->version : "unknown", c->version,
              !strcmp(c->source, "upstream") ? "upstream release" : "catalog");
+    boot_guard_updated(current->slot_key, c->version);
 done:
     free(meta);
     remove(part);
@@ -483,106 +603,329 @@ done:
 typedef struct {
     int found;
     Candidate best, alternate;
-    int has_alternate;
-    char note[160];
+    int has_alternate, adopted;
+    char note[256];
     char upstream[256], pattern[256];
+    char released[32];  /* publish time of the installed build, when it counts */
+    FirmwareRange fw;   /* of the installed build */
 } Decision;
 
-static int newer_than_installed(const Candidate *c, const SlotMeta *meta) {
-    if (meta->version[0]) return slot_version_compare(c->version, meta->version) > 0;
+static int entry_repo(const RepoPayload *entry, UpstreamSpec *spec) {
+    return entry->source_direct[0] && !upstream_parse_repo(entry->source_direct, spec) ? 0
+         : entry->source[0] && !upstream_parse_repo(entry->source, spec) ? 0 : -1;
+}
+static int entry_in_repo(const RepoPayload *entry, const UpstreamSpec *repo) {
+    UpstreamSpec a = {0}, b = {0};
+    return (entry->source_direct[0] && !upstream_parse_repo(entry->source_direct, &a) && upstream_same_repo(&a, repo)) ||
+           (entry->source[0] && !upstream_parse_repo(entry->source, &b) && upstream_same_repo(&b, repo));
+}
+
+/* Whether the installed file came from this repository, as recorded when it was
+ * installed. The original asset's link is decisive: "url" may be a mirror, and
+ * "source" what a catalog said about an earlier build in the same slot. */
+static int slot_from_repo(const SlotMeta *meta, const UpstreamSpec *repo) {
+    if (upstream_url_in_repo(repo, meta->source_direct)) return 1;
+    if (strstr(meta->source_direct, "/releases/download/")) return 0;
+    return upstream_url_in_repo(repo, meta->url) || upstream_url_in_repo(repo, meta->origin_detail) ||
+           upstream_url_in_repo(repo, meta->source);
+}
+
+/* The release's own notes, then the catalog's numbers, then its description.
+ * Notes that only mention added support say nothing about other firmwares, so
+ * they don't outrank a catalog that does. */
+static FirmwareRange declared_firmware(FirmwareRange notes, const RepoPayload *entry, int console) {
+    if ((notes.min || notes.max) && (!notes.partial || firmware_match(notes, console) != FIRMWARE_UNKNOWN)) return notes;
+    FirmwareRange range = {0};
+    if (entry && (entry->fw_min > 0 || entry->fw_max > 0)) {
+        range.min = entry->fw_min; range.max = entry->fw_max;
+        return range;
+    }
+    if (entry && firmware_parse_text(entry->description, &range)) return range;
+    return notes;
+}
+
+/* What is known about the exact build a catalog entry offers. */
+static FirmwareRange entry_firmware(const RepoPayload *entry, UpstreamRelease *scratch) {
+    UpstreamSpec spec = {0};
+    FirmwareRange notes = {0};
+    if (scratch && entry->version[0] && !entry_repo(entry, &spec) &&
+        !upstream_lookup(&spec, UPSTREAM_CACHE_DIR, entry->version, NULL, NULL, scratch)) notes = scratch->fw;
+    return declared_firmware(notes, entry, firmware_console());
+}
+
+static const char *match_name(FirmwareMatch match) {
+    return match == FIRMWARE_COMPATIBLE ? "ok" : match == FIRMWARE_INCOMPATIBLE ? "incompatible" : "unknown";
+}
+
+static const char *range_text(FirmwareRange r, char *out, size_t size) {
+    char low[12], high[12];
+    firmware_format(r.min, low, sizeof(low)); firmware_format(r.max, high, sizeof(high));
+    if (r.min && r.max) snprintf(out, size, "%s-%s", low, high);
+    else if (r.max) snprintf(out, size, "up to %s", high);
+    else snprintf(out, size, "%s and later", low);
+    return out;
+}
+
+static void incompatible_text(const char *version, FirmwareRange range, char *out, size_t size) {
+    char supported[32], console[12];
+    snprintf(out, size, "%s supports firmware %s; this console runs %s", version[0] ? version : "This version",
+             range_text(range, supported, sizeof(supported)), firmware_format(firmware_console(), console, sizeof(console)));
+}
+
+static const char *repo_label(const char *repo, char *out, size_t size) {
+    UpstreamSpec spec = {0};
+    if (upstream_parse_repo(repo, &spec)) snprintf(out, size, "another repository");
+    else snprintf(out, size, "%s/%s", spec.owner, spec.repo);
+    return out;
+}
+
+/* Why a build must not be installed without the user: the state to show, with
+ * its message, or NULL when the policy lets it through. */
+static const char *hold_reason(const char *version, FirmwareRange fw, int switching, const char *installed,
+                               const Prefs *p, int sensitive, char *why, size_t size) {
+    int console = firmware_console();
+    FirmwareMatch match = firmware_match(fw, console);
+    const char *policy = effective_policy(p, sensitive);
+    if (match == FIRMWARE_INCOMPATIBLE) { incompatible_text(version, fw, why, size); return "incompatible"; }
+    if (switching) {
+        char label[204];
+        snprintf(why, size, "%s from %s is available; the installed version came from another source", version,
+                 repo_label(p->repo, label, sizeof(label)));
+        return "switch";
+    }
+    if (!strcmp(policy, "notify")) { snprintf(why, size, "%s available", version); return "available"; }
+    if (sensitive && match == FIRMWARE_UNKNOWN && (strcmp(p->policy, "auto") || !p->repo[0])) {
+        char running[12];
+        if (console) snprintf(why, size, "%s doesn't say whether it supports firmware %s; approve to install", version,
+                              firmware_format(console, running, sizeof(running)));
+        else snprintf(why, size, "This console's firmware is unknown; approve to install %s", version);
+        return "approval";
+    }
+    long from = upstream_major_version(installed), to = upstream_major_version(version);
+    if (!strcmp(policy, "safe") && from >= 0 && to >= 0 && from != to) {
+        snprintf(why, size, "Major version change to %s; approve to install", version);
+        return "approval";
+    }
+    return NULL;
+}
+
+/* With publish times known for both builds those decide, else the version. */
+static int compare_builds(const char *version, const char *released, const char *other, const char *other_released) {
+    int order = released[0] && other_released[0] ? upstream_time_compare(released, other_released) : 0;
+    return order ? order : slot_version_compare(version, other);
+}
+
+static int newer_than_installed(const Candidate *c, const SlotMeta *meta, const char *released) {
+    if (meta->version[0]) return strcmp(c->version, meta->version) && compare_builds(c->version, c->released, meta->version, released) > 0;
     /* Unversioned (uploaded) payloads: replace only when the bytes differ. */
     char hash[65];
     if (!c->sha256[0] || compute_sha256_file(meta->payload_path, hash)) return 1;
     return strcasecmp(hash, c->sha256) != 0;
 }
 
-static void decide(const SlotMeta *meta, const Prefs *p, const RepoPayload *catalog, long max_age, Decision *d) {
-    memset(d, 0, sizeof(*d));
-    UpstreamSpec spec = {0};
-    const char *sources[] = { p->repo,
-        catalog ? catalog->source_direct : "", catalog ? catalog->source : "",
-        meta->source_direct, meta->source };
-    int have_repo = 0;
-    for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]) && !have_repo; i++)
-        have_repo = sources[i][0] && !upstream_parse_repo(sources[i], &spec);
-    if (p->asset[0]) snprintf(spec.pattern, sizeof(spec.pattern), "%s", p->asset);
-    else if (catalog && catalog->extract_file[0]) spec.pattern[0] = 0; /* archive upstream: catalog only */
-    else if (catalog && !upstream_derive_pattern(catalog->source_direct, catalog->version, spec.pattern, sizeof(spec.pattern)))
-        snprintf(spec.require, sizeof(spec.require), "%s", catalog->asset_pattern);
-    else if (upstream_derive_pattern(meta->source_direct, meta->version, spec.pattern, sizeof(spec.pattern)) && p->repo[0])
-        snprintf(spec.pattern, sizeof(spec.pattern), "*");
-    if (have_repo) snprintf(d->upstream, sizeof(d->upstream), "%s/%s", spec.owner, spec.repo);
-    snprintf(d->pattern, sizeof(d->pattern), "%s", spec.pattern);
+typedef struct { char pattern[256], require[128]; } AssetRule;
 
-    Candidate up = {0}, cat = {0};
+/* How to recognise this payload among a release's assets, best guess first. */
+static size_t asset_rules(const SlotMeta *meta, const Prefs *p, const RepoPayload *catalog, int from_repo, AssetRule rules[4]) {
+    size_t n = 0;
+    memset(rules, 0, 4 * sizeof(*rules));
+    if (p->asset[0]) { snprintf(rules[0].pattern, sizeof(rules[0].pattern), "%s", p->asset); return 1; }
+    const char *installed = meta->source_direct[0] ? meta->source_direct : meta->origin_detail;
+    if (p->repo[0] && from_repo && (!upstream_derive_pattern(installed, meta->version, rules[n].pattern, sizeof(rules[n].pattern)) ||
+        !upstream_derive_archive_pattern(installed, meta->version, rules[n].pattern, sizeof(rules[n].pattern)))) n++;
+    if (catalog && !(catalog->extract_file[0] ? upstream_derive_archive_pattern : upstream_derive_pattern)
+            (catalog->source_direct, catalog->version, rules[n].pattern, sizeof(rules[n].pattern))) {
+        snprintf(rules[n].require, sizeof(rules[n].require), "%s", catalog->asset_pattern);
+        n++;
+    }
+    if (p->repo[0]) strcpy(rules[n++].pattern, "*");
+    /* An archive the catalog can't be matched with (e.g. .7z): catalog only. */
+    else if (!n && !(catalog && catalog->extract_file[0]) &&
+             !upstream_derive_pattern(meta->source_direct, meta->version, rules[n].pattern, sizeof(rules[n].pattern))) n++;
+    return n;
+}
+
+/* Newest acceptable release. A pinned repository names its files as it likes:
+ * whichever rule finds the most recently published release wins, so a renamed
+ * asset doesn't leave the slot behind. */
+static int find_release(UpstreamSpec *spec, int pinned, const AssetRule *rules, size_t count, int prerelease, long max_age,
+                        UpstreamRelease *best, char *pattern, size_t pattern_size, char *error, size_t error_size) {
+    UpstreamRelease *other = malloc(sizeof(*other));
+    int result = UPSTREAM_NO_RELEASE;
+    if (!other) { snprintf(error, error_size, "Out of memory"); return UPSTREAM_ERROR; }
+    for (size_t i = 0; i < count; i++) {
+        memcpy(spec->pattern, rules[i].pattern, sizeof(spec->pattern));
+        memcpy(spec->require, rules[i].require, sizeof(spec->require));
+        /* One request per pass: further rules look at the same answer. */
+        int rc = upstream_check(spec, prerelease, i ? LONG_MAX : max_age, UPSTREAM_CACHE_DIR, other, NULL, error, error_size);
+        if (rc < 0) { if (result != UPSTREAM_OK) result = rc; break; }
+        if (rc != UPSTREAM_OK || (result == UPSTREAM_OK && upstream_time_compare(other->published, best->published) <= 0)) continue;
+        *best = *other;
+        snprintf(pattern, pattern_size, "%s", rules[i].pattern);
+        result = UPSTREAM_OK;
+        if (!pinned) break;
+    }
+    if (result == UPSTREAM_NO_RELEASE) {
+        int only_prereleases = !prerelease && count && upstream_check(spec, 1, LONG_MAX, UPSTREAM_CACHE_DIR, other, NULL, NULL, 0) == UPSTREAM_OK;
+        snprintf(error, error_size, "%s", only_prereleases ? "Only prereleases are available; allow them to follow this repository"
+                                                           : "No matching upstream release asset");
+    }
+    free(other);
+    return result;
+}
+
+/* A pinned build that byte for byte is one of the repository's own releases is
+ * that release, however it got here. */
+static void recognise_installed(SlotMeta *meta, const UpstreamSpec *spec, UpstreamRelease *found, Decision *d, int *from_repo) {
+    char hash[65] = "", page[640];
+    if (compute_sha256_file(meta->payload_path, hash)) hash[0] = 0;
+    if (upstream_lookup(spec, UPSTREAM_CACHE_DIR, NULL, hash, meta->source_direct[0] ? meta->source_direct : meta->origin_detail, found)) return;
+    *from_repo = 1;
+    if (strcasecmp(hash, found->sha256) || (!strcmp(meta->version, found->tag) && !strcmp(meta->url, found->asset_url))) return;
+    snprintf(meta->version, sizeof(meta->version), "%s", found->tag);
+    snprintf(meta->checksum, sizeof(meta->checksum), "%s", hash);
+    snprintf(meta->url, sizeof(meta->url), "%s", found->asset_url);
+    snprintf(meta->source_direct, sizeof(meta->source_direct), "%s", found->asset_url);
+    if (!upstream_releases_url(spec, page, sizeof(page))) snprintf(meta->source, sizeof(meta->source), "%s", page);
+    if (found->published[0]) snprintf(meta->last_update, sizeof(meta->last_update), "%.10s", found->published);
+    if (!strcmp(meta->kind, SLOT_KIND_LOCAL)) {
+        snprintf(meta->origin, sizeof(meta->origin), "upstream");
+        snprintf(meta->origin_detail, sizeof(meta->origin_detail), "%s", found->asset_url);
+    }
+    d->adopted = 1;
+}
+
+/* meta is updated when the installed build turns out to be a known release. */
+static void decide(SlotMeta *meta, const Prefs *p, const RepoPayload *catalog, long max_age, Decision *d, UpstreamRelease *release) {
+    memset(d, 0, sizeof(*d));
+    UpstreamSpec spec = {0}, own = {0};
+    int pinned = p->repo[0] != 0, console = firmware_console();
+    /* A pin names the only source there is. Without one the catalog's upstream
+     * and the catalog itself compete. */
+    int have_repo = pinned ? !upstream_parse_repo(p->repo, &spec)
+                  : (catalog && !entry_repo(catalog, &spec)) ||
+                    (meta->source_direct[0] && !upstream_parse_repo(meta->source_direct, &spec)) ||
+                    (meta->source[0] && !upstream_parse_repo(meta->source, &spec));
+    int catalog_own = catalog && have_repo && entry_in_repo(catalog, &spec);
+    int from_repo = have_repo && (!pinned || slot_from_repo(meta, &spec));
+    /* Someone already running a prerelease of this source follows newer ones. */
+    int prerelease = p->prerelease || ((from_repo || !pinned) && upstream_version_is_prerelease(meta->version));
+    AssetRule rules[4];
+    size_t rule_count = have_repo ? asset_rules(meta, p, catalog, from_repo, rules) : 0;
+    if (have_repo) snprintf(d->upstream, sizeof(d->upstream), "%s/%s", spec.owner, spec.repo);
+    if (rule_count) snprintf(d->pattern, sizeof(d->pattern), "%s", rules[0].pattern);
+    spec.by_date = pinned || prerelease;
+
+    Candidate *up = &d->best, *cat = &d->alternate;
     int have_up = 0, have_cat = 0;
-    if (have_repo && spec.pattern[0]) {
-        UpstreamRelease release; int from_cache = 0; char error[96] = "";
-        /* Someone already running a prerelease follows newer ones. */
-        int prerelease = p->prerelease || upstream_version_is_prerelease(meta->version);
-        int rc = upstream_check(&spec, prerelease, max_age, UPSTREAM_CACHE_DIR, &release, &from_cache, error, sizeof(error));
-        if (rc == UPSTREAM_OK) {
-            if (!release.sha256[0] && !p->unverified)
-                snprintf(d->note, sizeof(d->note), "Upstream %s publishes no checksum", release.tag);
-            else if (strcmp(release.tag, p->skip)) {
-                have_up = 1;
-                snprintf(up.version, sizeof(up.version), "%s", release.tag);
-                snprintf(up.url, sizeof(up.url), "%s", release.asset_url);
-                snprintf(up.sha256, sizeof(up.sha256), "%s", release.sha256);
-                snprintf(up.published, sizeof(up.published), "%.10s", release.published);
-                snprintf(up.source, sizeof(up.source), "upstream");
-                upstream_filename(catalog ? catalog->name : meta->name[0] ? meta->name : meta->slot_key + (meta->slot_key[0] == 'r' ? 5 : 6),
-                                  &release, up.filename, sizeof(up.filename));
+    if (rule_count) {
+        char error[224] = "";
+        int rc = find_release(&spec, pinned, rules, rule_count, prerelease, max_age, release, d->pattern, sizeof(d->pattern), error, sizeof(error));
+        if (rc != UPSTREAM_OK) snprintf(d->note, sizeof(d->note), "%s%s", error[0] ? error : "Upstream unavailable",
+                                        rc == UPSTREAM_NO_RELEASE ? "" : "; keeping the installed version");
+        else if (!release->sha256[0] && !p->unverified) snprintf(d->note, sizeof(d->note), "Upstream %s publishes no checksum", release->tag);
+        else if (!strcmp(release->tag, p->skip)) snprintf(d->note, sizeof(d->note), "%s is skipped", release->tag);
+        else {
+            have_up = 1;
+            snprintf(up->version, sizeof(up->version), "%s", release->tag);
+            snprintf(up->url, sizeof(up->url), "%s", release->asset_url);
+            snprintf(up->sha256, sizeof(up->sha256), "%s", release->sha256);
+            snprintf(up->published, sizeof(up->published), "%.10s", release->published);
+            if (spec.by_date) snprintf(up->released, sizeof(up->released), "%s", release->published);
+            snprintf(up->source, sizeof(up->source), "upstream");
+            upstream_filename(catalog ? catalog->name : meta->name[0] ? meta->name : meta->slot_key + (meta->slot_key[0] == 'r' ? 5 : 6),
+                              release, up->filename, sizeof(up->filename));
+            up->archive = upstream_archive_name(release->asset_name);
+            up->foreign = pinned && !catalog_own;
+            if (up->archive && catalog) {
+                const char *leaf = strrchr(catalog->extract_file, '/');
+                snprintf(up->member, sizeof(up->member), "%s", leaf ? leaf + 1 : catalog->extract_file);
             }
-        } else if (rc == UPSTREAM_NO_RELEASE) snprintf(d->note, sizeof(d->note), "No matching upstream release asset");
-        else snprintf(d->note, sizeof(d->note), "%s", error[0] ? error : "Upstream unavailable");
+            up->fw = declared_firmware(release->fw, catalog_own ? catalog : NULL, console);
+        }
     } else if (catalog && catalog->extract_file[0]) {
         snprintf(d->note, sizeof(d->note), "Upstream ships an archive; using catalog");
     }
-    if (catalog && catalog->version[0] && repository_entry_valid(catalog) &&
+    if (pinned && have_repo && !from_repo) recognise_installed(meta, &spec, release, d, &from_repo);
+    if (!pinned && catalog && catalog->version[0] && repository_entry_valid(catalog) &&
         (catalog->checksum[0] || p->unverified) && strcmp(catalog->version, p->skip)) {
         have_cat = 1;
-        snprintf(cat.version, sizeof(cat.version), "%s", catalog->version);
-        snprintf(cat.url, sizeof(cat.url), "%s", catalog->url);
-        snprintf(cat.sha256, sizeof(cat.sha256), "%s", catalog->checksum);
-        snprintf(cat.filename, sizeof(cat.filename), "%s", catalog->filename);
-        snprintf(cat.published, sizeof(cat.published), "%s", catalog->last_update);
-        snprintf(cat.source, sizeof(cat.source), "catalog");
+        snprintf(cat->version, sizeof(cat->version), "%s", catalog->version);
+        snprintf(cat->url, sizeof(cat->url), "%s", catalog->url);
+        snprintf(cat->sha256, sizeof(cat->sha256), "%s", catalog->checksum);
+        snprintf(cat->filename, sizeof(cat->filename), "%s", catalog->filename);
+        snprintf(cat->published, sizeof(cat->published), "%.31s", catalog->last_update);
+        snprintf(cat->source, sizeof(cat->source), "catalog");
+        cat->fw = entry_firmware(catalog, release);
+        if (spec.by_date && !upstream_lookup(&spec, UPSTREAM_CACHE_DIR, catalog->version, NULL, NULL, release))
+            snprintf(cat->released, sizeof(cat->released), "%s", release->published);
     }
+
+    /* What is installed: its release when known, else what the catalog says. */
+    int known = 0;
+    if (have_repo && from_repo && meta->version[0] &&
+        !upstream_lookup(&spec, UPSTREAM_CACHE_DIR, meta->version, NULL, NULL, release)) {
+        known = 1;
+        if (spec.by_date) snprintf(d->released, sizeof(d->released), "%s", release->published);
+    }
+    if (from_repo) d->fw = declared_firmware(known ? release->fw : (FirmwareRange){0}, catalog_own ? catalog : NULL, console);
+    else if (catalog && !entry_repo(catalog, &own) && slot_from_repo(meta, &own)) d->fw = entry_firmware(catalog, release);
+
     if (have_up && have_cat) {
-        int cmp = slot_version_compare(up.version, cat.version);
-        int prefer_up = cmp > 0 || (cmp == 0 && up.sha256[0]);
-        d->best = prefer_up ? up : cat;
-        d->alternate = prefer_up ? cat : up;
+        /* At the same version a bare, checked file beats unpacking an archive. */
+        int cmp = compare_builds(up->version, up->released, cat->version, cat->released);
+        if (cmp < 0 || (cmp == 0 && (!up->sha256[0] || up->archive))) {
+            Candidate swap = *up; *up = *cat; *cat = swap;
+        }
         d->has_alternate = 1;
-    } else if (have_up) d->best = up;
-    else if (have_cat) d->best = cat;
+    } else if (have_cat) d->best = *cat;
     d->found = have_up || have_cat;
+    Candidate *both[] = { &d->best, &d->alternate };
+    for (int i = 0; i < 2; i++) {
+        snprintf(both[i]->installed, sizeof(both[i]->installed), "%s", meta->version);
+        snprintf(both[i]->repo, sizeof(both[i]->repo), "%s", p->repo);
+        both[i]->switching = pinned && !from_repo;
+    }
+}
+
+/* Record a recognised release, unless the slot was replaced in the meantime. */
+static void save_recognised(const char *dir, const SlotMeta *before, const SlotMeta *meta) {
+    SlotMeta *now = malloc(sizeof(*now));
+    pthread_mutex_lock(&install_mutex);
+    if (!now || slot_read_meta(dir, now) || strcmp(now->filename, before->filename) || strcmp(now->version, before->version) ||
+        strcmp(now->installed_at, before->installed_at) || slot_write_meta(dir, meta))
+        pldmgr_log("[Updater] %s: could not record %s\n", meta->slot_key, meta->version);
+    else pldmgr_log("[Updater] %s: installed file is release %s\n", meta->slot_key, meta->version);
+    pthread_mutex_unlock(&install_mutex);
+    free(now);
 }
 
 static void process_slot(const char *slot_key, long max_age) {
-    char dir[640];
+    char dir[640], why[256];
     snprintf(dir, sizeof(dir), "%s/%s", PAYLOADS_STORAGE_DIR, slot_key);
-    SlotMeta *meta = malloc(sizeof(*meta));
+    SlotMeta *meta = malloc(sizeof(*meta)), *before = malloc(sizeof(*before));
     RepoPayload *catalog = malloc(sizeof(*catalog));
     Decision *d = malloc(sizeof(*d));
-    Settings settings;
-    load_settings(&settings);
-    Prefs prefs = prefs_for(&settings, slot_key);
-    free_settings(&settings);
-    if (!meta || !catalog || !d) { set_item(slot_key, "failed", "Out of memory"); goto done; }
+    UpstreamRelease *release = malloc(sizeof(*release));
+    Prefs prefs = load_prefs(slot_key);
+    if (!meta || !before || !catalog || !d || !release) { set_item(slot_key, "failed", "Out of memory"); goto done; }
     if (slot_read_meta(dir, meta) || !meta->payload_path[0]) { set_item(slot_key, "failed", "Payload not found"); goto done; }
+    int sensitive = slot_sensitive(&prefs, meta);
     if (!strcmp(prefs.policy, "off")) { set_item(slot_key, "disabled", "Automatic updates are off"); goto done; }
     set_item(slot_key, "checking", "%s", "");
     int have_catalog = !strcmp(meta->kind, SLOT_KIND_REPO) && !sources_cached_entry(meta->source_url, meta->id, catalog);
-    decide(meta, &prefs, have_catalog ? catalog : NULL, max_age, d);
+    *before = *meta;
+    decide(meta, &prefs, have_catalog ? catalog : NULL, max_age, d, release);
+    if (d->adopted) save_recognised(dir, before, meta);
+    int offered = d->found && (d->best.switching || newer_than_installed(&d->best, meta, d->released));
     pthread_mutex_lock(&state_mutex);
     Item *item = find_item_locked(slot_key);
     if (item) {
         snprintf(item->installed, sizeof(item->installed), "%s", meta->version);
         snprintf(item->upstream, sizeof(item->upstream), "%s", d->upstream);
         snprintf(item->pattern, sizeof(item->pattern), "%s", d->pattern);
-        item->has_candidate = d->found;
+        item->fw = d->fw;
+        item->has_candidate = offered;
         if (d->found) {
             item->candidate = d->best;
             snprintf(item->latest, sizeof(item->latest), "%s", d->best.version);
@@ -594,44 +937,75 @@ static void process_slot(const char *slot_key, long max_age) {
         set_item(slot_key, "untracked", "No update source; set an upstream repository to track it");
         goto done;
     }
-    if (!d->found || !newer_than_installed(&d->best, meta)) {
-        set_item(slot_key, "current", "%s", d->note);
-        pthread_mutex_lock(&state_mutex);
-        if ((item = find_item_locked(slot_key))) item->has_candidate = 0;
-        pthread_mutex_unlock(&state_mutex);
-        goto done;
-    }
-    long from = upstream_major_version(meta->version), to = upstream_major_version(d->best.version);
-    if (!strcmp(prefs.policy, "notify")) {
-        set_item(slot_key, "available", "%s available", d->best.version); goto done;
-    }
-    if (!strcmp(prefs.policy, "safe") && from >= 0 && to >= 0 && from != to) {
-        set_item(slot_key, "approval", "Major version change to %s; approve to install", d->best.version); goto done;
-    }
+    if (!offered) { set_item(slot_key, "current", "%s", d->note); goto done; }
+    const char *held = hold_reason(d->best.version, d->best.fw, d->best.switching, meta->version, &prefs, sensitive, why, sizeof(why));
+    if (held) { set_item(slot_key, held, "%s", why); goto done; }
     set_item(slot_key, "downloading", "Installing %s", d->best.version);
     InstallResult result = install_candidate(meta, &d->best, have_catalog ? catalog : NULL);
-    if (!result.ok && d->has_alternate && newer_than_installed(&d->alternate, meta)) {
+    if (!result.ok && d->has_alternate && newer_than_installed(&d->alternate, meta, d->released) &&
+        !hold_reason(d->alternate.version, d->alternate.fw, 0, meta->version, &prefs, sensitive, why, sizeof(why))) {
         pldmgr_log("[Updater] %s: %s; trying %s %s\n", slot_key, result.message, d->alternate.source, d->alternate.version);
         result = install_candidate(meta, &d->alternate, have_catalog ? catalog : NULL);
         if (result.ok) d->best = d->alternate;
     }
     if (result.ok) {
-        boot_guard_updated(slot_key, d->best.version);
         pldmgr_log("[Updater] %s: %s\n", slot_key, result.message);
-        set_item(slot_key, "updated", "%s", result.message);
-        pthread_mutex_lock(&state_mutex);
-        if ((item = find_item_locked(slot_key))) {
-            snprintf(item->installed, sizeof(item->installed), "%s", d->best.version);
-            item->has_candidate = 0;
-        }
-        pthread_mutex_unlock(&state_mutex);
+        installed_item(slot_key, &d->best, result.message);
     } else {
         pldmgr_log("[Updater] %s: %s; keeping %s\n", slot_key, result.message, meta->version[0] ? meta->version : "installed version");
         set_item(slot_key, "failed", "%s; keeping installed version", result.message);
     }
 done:
     finish_item(slot_key);
-    free(meta); free(catalog); free(d);
+    free(meta); free(before); free(catalog); free(d); free(release);
+}
+
+/* ── Gate for the other install paths ─────────────────────── */
+
+/* Holds no lock while deciding: settings are read under their own mutex and
+ * everything else comes from files, so any thread may ask, the worker included. */
+UpdateGate update_policy_gate(const SlotMeta *installed, const RepoPayload *entry,
+                              int unattended, char *reason, size_t reason_size) {
+    char unused[2], why[256];
+    if (!reason || !reason_size) { reason = unused; reason_size = sizeof(unused); }
+    reason[0] = 0;
+    if (!entry) return UPDATE_GATE_ALLOW;
+    Prefs p;
+    if (installed) p = load_prefs(installed->slot_key); else default_prefs(&p, "");
+    UpstreamSpec pin = {0};
+    int elsewhere = 0;
+    if (p.repo[0]) {
+        /* An unreadable pin still means "not the catalog". */
+        if (upstream_parse_repo(p.repo, &pin) || !entry_in_repo(entry, &pin)) {
+            char label[204];
+            snprintf(reason, reason_size, "This payload follows %s; clear its update repository to use the catalog version",
+                     repo_label(p.repo, label, sizeof(label)));
+            return UPDATE_GATE_PINNED;
+        }
+        elsewhere = !slot_from_repo(installed, &pin);
+    }
+    if (unattended && !strcmp(p.policy, "off")) {
+        snprintf(reason, reason_size, "Updates are turned off for this payload");
+        return UPDATE_GATE_OFF;
+    }
+    if (unattended && entry->version[0] && !strcmp(entry->version, p.skip)) {
+        snprintf(reason, reason_size, "%s is skipped for this payload", entry->version);
+        return UPDATE_GATE_OFF;
+    }
+    UpstreamRelease *scratch = malloc(sizeof(*scratch));
+    FirmwareRange fw = entry_firmware(entry, scratch);
+    free(scratch);
+    if (firmware_match(fw, firmware_console()) == FIRMWARE_INCOMPATIBLE) {
+        incompatible_text(entry->version, fw, reason, reason_size);
+        return UPDATE_GATE_INCOMPATIBLE;
+    }
+    if (!unattended || !installed) return UPDATE_GATE_ALLOW;
+    int sensitive = slot_sensitive(&p, installed) || firmware_sensitive(entry->id, entry->name, entry->filename);
+    const char *held = hold_reason(entry->version[0] ? entry->version : "The new version", fw, elsewhere, installed->version, &p, sensitive, why, sizeof(why));
+    if (!held) return UPDATE_GATE_ALLOW;
+    if (!strcmp(held, "available")) snprintf(reason, reason_size, "Updates of this payload wait for your approval in Payload Manager");
+    else snprintf(reason, reason_size, "%s", why);
+    return UPDATE_GATE_HELD;
 }
 
 /* ── Worker ───────────────────────────────────────────────── */
@@ -1013,25 +1387,32 @@ size_t updater_status_json(char *buf, size_t size) {
     json_escape_checked(&jb, channel.latest, latest_e, sizeof(latest_e));
     json_escape_checked(&jb, channel.state, cstate_e, sizeof(cstate_e));
     json_escape_checked(&jb, channel.message, cmsg_e, sizeof(cmsg_e));
+    int console = firmware_console();
+    char console_text[12];
+    firmware_format(console, console_text, sizeof(console_text));
     pthread_mutex_lock(&state_mutex);
-    json_append(&jb, "{\"enabled\":%s,\"budget\":%d,\"self_update\":%s,\"running\":%s,\"last_run\":%ld,\"network\":\"%s\","
+    json_append(&jb, "{\"enabled\":%s,\"budget\":%d,\"self_update\":%s,\"running\":%s,\"last_run\":%ld,\"network\":\"%s\",\"firmware\":\"%s\","
                      "\"channel\":{\"repo\":\"%s\",\"official\":%s,\"running\":\"%s\",\"pending\":\"%s\",\"latest\":\"%s\",\"state\":\"%s\",\"message\":\"%s\"},"
                      "\"items\":[",
                 settings.enabled ? "true" : "false", settings.budget, settings.self_update ? "true" : "false",
-                running ? "true" : "false", last_run, network_state,
+                running ? "true" : "false", last_run, network_state, console_text,
                 repo_e, channel.official ? "true" : "false", MENU_VERSION, pending_e, latest_e, cstate_e, cmsg_e);
     for (size_t i = 0; i < count; i++) {
         const SlotMeta *s = &slots[i];
         Item *item = find_item_locked(s->slot_key);
         Prefs p = prefs_for(&settings, s->slot_key);
-        int autoload = 0;
+        int autoload = 0, sensitive = slot_sensitive(&p, s);
+        /* A range that only names added firmwares isn't a limit to show. */
+        FirmwareRange fw = item ? item->has_candidate ? item->candidate.fw : item->fw : (FirmwareRange){0};
+        FirmwareMatch match = firmware_match(fw, console);
+        if (fw.partial && match == FIRMWARE_UNKNOWN) memset(&fw, 0, sizeof(fw));
         char key[128];
         for (size_t e = 0; e < entries.count && !autoload; e++)
             autoload = !entry_slot_key(entries.keys[e], slots, count, key, sizeof(key)) && !strcmp(key, s->slot_key);
         SlotMeta previous;
         int has_previous = !slot_previous_version(s->slot_key, &previous);
         char slot_e[6 * 128], name_e[6 * 256], inst_e[6 * 64], latest[6 * 64], src_e[6 * 16], up_e[6 * 256];
-        char pat_e[6 * 256], state_e[6 * 16], msg_e[6 * 160], repo2_e[6 * 256], asset_e[6 * 128], skip_e[6 * 64], prev_e[6 * 64];
+        char pat_e[6 * 256], state_e[6 * 16], msg_e[6 * 256], repo2_e[6 * 256], asset_e[6 * 128], skip_e[6 * 64], prev_e[6 * 64];
         json_escape_checked(&jb, s->slot_key, slot_e, sizeof(slot_e));
         json_escape_checked(&jb, s->name[0] ? s->name : s->filename, name_e, sizeof(name_e));
         json_escape_checked(&jb, s->version, inst_e, sizeof(inst_e));
@@ -1048,11 +1429,13 @@ size_t updater_status_json(char *buf, size_t size) {
         json_append(&jb, "%s{\"slot\":\"%s\",\"name\":\"%s\",\"kind\":\"%s\",\"installed\":\"%s\",\"latest\":\"%s\",\"source\":\"%s\","
                          "\"upstream\":\"%s\",\"pattern\":\"%s\",\"state\":\"%s\",\"message\":\"%s\",\"autoload\":%s,"
                          "\"policy\":\"%s\",\"prerelease\":%s,\"unverified\":%s,\"repo\":\"%s\",\"asset\":\"%s\",\"skip\":\"%s\","
-                         "\"has_previous\":%s,\"previous\":\"%s\"}",
+                         "\"has_previous\":%s,\"previous\":\"%s\",\"sensitive\":%s,\"policy_default\":\"%s\",\"policy_explicit\":%s,"
+                         "\"pinned\":%s,\"fw_min\":%d,\"fw_max\":%d,\"fw\":\"%s\"}",
                     i ? "," : "", slot_e, name_e, !strcmp(s->kind, SLOT_KIND_REPO) ? "repo" : "local", inst_e, latest, src_e,
                     up_e, pat_e, state_e, msg_e, autoload ? "true" : "false",
-                    p.policy, p.prerelease ? "true" : "false", p.unverified ? "true" : "false", repo2_e, asset_e, skip_e,
-                    has_previous ? "true" : "false", prev_e);
+                    effective_policy(&p, sensitive), p.prerelease ? "true" : "false", p.unverified ? "true" : "false", repo2_e, asset_e, skip_e,
+                    has_previous ? "true" : "false", prev_e, sensitive ? "true" : "false", default_policy(sensitive),
+                    p.policy[0] ? "true" : "false", p.repo[0] ? "true" : "false", fw.min, fw.max, match_name(match));
     }
     pthread_mutex_unlock(&state_mutex);
     json_append(&jb, "]}\n");
@@ -1100,7 +1483,7 @@ static int respond(char *out, size_t size, int ok, const char *message) {
     return ok ? 0 : -1;
 }
 
-int updater_apply(const char *slot_key, char *out, size_t size) {
+int updater_apply(const char *slot_key, int force, char *out, size_t size) {
     if (!slot_key_valid(slot_key)) return respond(out, size, 0, "Invalid payload");
     Candidate candidate;
     pthread_mutex_lock(&state_mutex);
@@ -1109,6 +1492,15 @@ int updater_apply(const char *slot_key, char *out, size_t size) {
     if (have) candidate = item->candidate;
     pthread_mutex_unlock(&state_mutex);
     if (!have) return respond(out, size, 0, "No update available; check for updates first");
+    if (strcmp(load_prefs(slot_key).repo, candidate.repo))
+        return respond(out, size, 0, "The update source changed; check for updates again");
+    if (!force && firmware_match(candidate.fw, firmware_console()) == FIRMWARE_INCOMPATIBLE) {
+        char why[256], escaped[6 * 256];
+        incompatible_text(candidate.version, candidate.fw, why, sizeof(why));
+        pldmgr_json_escape(why, escaped, sizeof(escaped));
+        json_format(out, size, "{\"ok\":false,\"message\":\"%s\",\"incompatible\":true}", escaped);
+        return -1;
+    }
     char dir[640];
     snprintf(dir, sizeof(dir), "%s/%s", PAYLOADS_STORAGE_DIR, slot_key);
     SlotMeta *meta = malloc(sizeof(*meta));
@@ -1118,19 +1510,18 @@ int updater_apply(const char *slot_key, char *out, size_t size) {
         respond(out, size, 0, "Payload not found");
         goto done;
     }
-    int have_catalog = !strcmp(meta->kind, SLOT_KIND_REPO) && !sources_cached_entry(meta->source_url, meta->id, catalog);
-    if (!newer_than_installed(&candidate, meta)) { respond(out, size, 0, "Already up to date"); goto done; }
-    InstallResult result = install_candidate(meta, &candidate, have_catalog ? catalog : NULL);
-    set_item(slot_key, result.ok ? "updated" : "failed", "%s", result.message);
-    if (result.ok) {
-        pthread_mutex_lock(&state_mutex);
-        if ((item = find_item_locked(slot_key))) {
-            item->has_candidate = 0;
-            snprintf(item->installed, sizeof(item->installed), "%s", candidate.version);
-        }
-        pthread_mutex_unlock(&state_mutex);
-        pldmgr_log("[Updater] %s: %s (approved)\n", slot_key, result.message);
+    /* The offer was judged against the build installed at that time. */
+    if (strcmp(meta->version, candidate.installed)) {
+        respond(out, size, 0, !strcmp(meta->version, candidate.version) ? "Already up to date"
+                                                                       : "The installed version changed; check for updates again");
+        goto done;
     }
+    int have_catalog = !strcmp(meta->kind, SLOT_KIND_REPO) && !sources_cached_entry(meta->source_url, meta->id, catalog);
+    InstallResult result = install_candidate(meta, &candidate, have_catalog ? catalog : NULL);
+    if (result.ok) {
+        installed_item(slot_key, &candidate, result.message);
+        pldmgr_log("[Updater] %s: %s (approved)\n", slot_key, result.message);
+    } else set_item(slot_key, "failed", "%s", result.message);
     rc = respond(out, size, result.ok, result.message);
 done:
     free(meta); free(catalog);
@@ -1153,6 +1544,14 @@ int updater_rollback(const char *slot_key, char *out, size_t size) {
     snprintf(message, sizeof(message), "Restored %s; %s will not be installed automatically",
              restored->version[0] ? restored->version : "previous version", current->version[0] ? current->version : "the replaced file");
     set_item(slot_key, "current", "%s", message);
+    pthread_mutex_lock(&state_mutex);
+    Item *item = find_item_locked(slot_key);
+    if (item) { /* judged for the build that was just replaced */
+        item->has_candidate = 0;
+        memset(&item->fw, 0, sizeof(item->fw));
+        snprintf(item->installed, sizeof(item->installed), "%s", restored->version);
+    }
+    pthread_mutex_unlock(&state_mutex);
     pldmgr_log("[Updater] %s: %s\n", slot_key, message);
     rc = respond(out, size, 1, message);
 done:
