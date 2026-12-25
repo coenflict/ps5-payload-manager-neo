@@ -133,12 +133,12 @@ try {
     await eventually(() => evaluate('document.querySelectorAll("[data-testid=icons] img").length === 2'), 'new icon key did not render')
     assert.equal((await control('state')).iconRequests, 2)
     await control('fail')
-    const clearButton = `Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Clear Cache'))`
+    const clearButton = `Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Clear cache'))`
     await evaluate(`${clearButton}.click()`)
-    await eventually(() => evaluate(`document.body.textContent.includes('Could not clear repository cache.')`), 'cache failure was not shown')
+    await eventually(() => evaluate(`document.body.textContent.includes('Could not clear the catalog cache.')`), 'cache failure was not shown')
     assert.equal(await evaluate('document.querySelectorAll("[data-testid=icons] img").length'), 2)
     await control('restore'); await evaluate(`${clearButton}.click()`)
-    await eventually(() => evaluate(`document.body.textContent.includes('Repository cache cleared.')`), 'cache success was not shown')
+    await eventually(() => evaluate(`document.body.textContent.includes('Catalog cache cleared.')`), 'cache success was not shown')
     assert.equal((await control('state')).iconRequests, 3)
     await control('break'); await evaluate('window.refreshIcons(true)')
     await eventually(() => evaluate('document.querySelectorAll("[data-testid=icons] img").length === 0'), 'invalid image failed to show fallback')

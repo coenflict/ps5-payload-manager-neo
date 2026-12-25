@@ -418,23 +418,23 @@ try {
       const cardMetrics = () => evaluate(`(() => {const card=${nextCard}, r=card.getBoundingClientRect();return {width:r.width,height:r.height,text:card.querySelector('button .flex-col').getBoundingClientRect().width}})()`)
       const withIcons = await cardMetrics()
       await clickText('Settings')
-      await eventually(() => evaluate(`!!document.querySelector('button[role="switch"][aria-label="Dashboard Payload Icons"]')`), 'icon setting was not shown')
-      assert.equal(await evaluate(`document.querySelector('button[role="switch"]').getAttribute('aria-checked')`), 'true')
-      const returnSwitch = `document.querySelector('button[role="switch"][aria-label="Return After Autoload"]')`
+      await eventually(() => evaluate(`!!document.querySelector('button[role="switch"][aria-label="Show icons on the dashboard"]')`), 'icon setting was not shown')
+      assert.equal(await evaluate(`document.querySelector('button[role="switch"][aria-label="Show icons on the dashboard"]').getAttribute('aria-checked')`), 'true')
+      const returnSwitch = `document.querySelector('button[role="switch"][aria-label="Show the dashboard after autoload"]')`
       assert.equal(await evaluate(`${returnSwitch}.getAttribute('aria-checked')`), 'false', 'auto-return should default to off')
       await evaluate(`${returnSwitch}.click()`)
       await eventually(() => stored.AUTOLOAD_RETURN_TO_DASHBOARD === true, 'auto-return setting did not save')
       await eventually(() => evaluate(`${returnSwitch}.getAttribute('aria-checked') === 'true'`), 'auto-return switch did not reflect the saved setting')
       await evaluate(`${returnSwitch}.click()`)
       await eventually(() => stored.AUTOLOAD_RETURN_TO_DASHBOARD === false, 'auto-return setting did not turn off')
-      const homeSwitch = `document.querySelector('button[role="switch"][aria-label="Go Home After Autoload"]')`
+      const homeSwitch = `document.querySelector('button[role="switch"][aria-label="Go to the PS5 home screen after autoload"]')`
       assert.equal(await evaluate(`${homeSwitch}.getAttribute('aria-checked')`), 'false', 'return-home should default to off')
       await evaluate(`${homeSwitch}.click()`)
       await eventually(() => stored.AUTOLOAD_RETURN_HOME === true, 'return-home setting did not save')
       await eventually(() => evaluate(`${homeSwitch}.getAttribute('aria-checked') === 'true'`), 'return-home switch did not reflect the saved setting')
       await evaluate(`${homeSwitch}.click()`)
       await eventually(() => stored.AUTOLOAD_RETURN_HOME === false, 'return-home setting did not turn off')
-      await evaluate(`document.querySelector('button[role="switch"][aria-label="Dashboard Payload Icons"]').click()`)
+      await evaluate(`document.querySelector('button[role="switch"][aria-label="Show icons on the dashboard"]').click()`)
       await eventually(() => stored.SHOW_DASHBOARD_ICONS === false, 'icon setting did not save')
       await clickText('Dashboard')
       await eventually(() => evaluate(`document.querySelectorAll('.glass-card .lucide-package, .glass-card img').length === 0`), 'dashboard icons stayed visible')

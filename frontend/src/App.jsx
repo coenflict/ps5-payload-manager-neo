@@ -250,11 +250,12 @@ function App() {
     } catch { return null }
   }, [])
 
-  const showConfirm = (title, message, onConfirm) => {
+  const showConfirm = (title, message, onConfirm, confirmLabel) => {
     setConfirmModal({
       show: true,
       title,
       message,
+      confirmLabel,
       onConfirm: () => {
         setConfirmModal({ show: false })
         onConfirm()
@@ -740,7 +741,7 @@ function App() {
         footer={
           <>
             <Button onClick={() => setConfirmModal({ show: false })}>{t("app.buttons.cancel", "Cancel")}</Button>
-            <Button look="primary" onClick={confirmModal.onConfirm}>{t("app.buttons.confirm", "Confirm")}</Button>
+            <Button look="primary" onClick={confirmModal.onConfirm}>{confirmModal.confirmLabel || t("app.buttons.confirm", "Confirm")}</Button>
           </>
         }
       >
@@ -928,7 +929,7 @@ function App() {
 
           {view === 'updates' && (
             <UpdatesView
-              onBack={() => navigate('settings')}
+              onNavigate={navigate}
               addToast={addToast}
               showConfirm={showConfirm}
             />
