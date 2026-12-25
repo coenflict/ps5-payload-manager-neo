@@ -41,7 +41,7 @@ int ps5_launch_elf_cancellable(const char *path,PayloadLaunchCancelled cancelled
 int ps5_launch_elf(const char *path) { return ps5_launch_elf_cancellable(path,NULL,NULL); }
 /* Update gate: "local/gated" waits until released or cancelled; it maps to a
  * managed slot whose launch is recorded by the boot guard. */
-static _Atomic int hold_update, update_released, update_waits, guarded, updating_seen;
+static _Atomic int hold_update, update_released, update_waits, guarded, sequences, updating_seen;
 int updater_wait_entry(const char *entry,char *slot_key,size_t size,UpdaterCancelled cancelled,void *context) {
     slot_key[0]=0;
     if(strcmp(entry,"local/gated"))return 0;
@@ -51,7 +51,7 @@ int updater_wait_entry(const char *entry,char *slot_key,size_t size,UpdaterCance
 }
 int updater_boot_waiting(void) { return hold_update && !update_released && update_waits; }
 void boot_guard_launching(const char *slot_key) { if(!strcmp(slot_key,"repo/gated@00000000"))guarded++; }
-void boot_guard_sequence_done(void) {}
+void boot_guard_sequence_done(void) { sequences++; }
 /* Shell UI is PS5-only; record calls instead (#145). */
 static _Atomic int browser_up=1, home_calls;
 int ps5_browser_running(void) { return browser_up; }
@@ -190,10 +190,10 @@ static void update_gate(void) {
     do { pldmgr_autoload_get_snapshot(&snapshot);if(snapshot.updating)updating_seen=1;usleep(1000); } while(!updating_seen && now_ms()<end);
     CHECK(updating_seen && !launches && snapshot.state==AUTOLOAD_EXECUTING);
     update_released=1;wait_state(AUTOLOAD_DONE);
-    CHECK(launches==1 && guarded==1 && !strcmp(launched_path,"/fixture/repo/gated@00000000"));pldmgr_autoload_stop();
+    CHECK(launches==1 && guarded==1 && sequences==1 && !strcmp(launched_path,"/fixture/repo/gated@00000000"));pldmgr_autoload_stop();
     update_released=0;launches=0;setup("local/gated\nlocal/ok",0,0);CHECK(!pldmgr_autoload_start());
     end=now_ms()+3000;while(update_waits<2 && now_ms()<end)usleep(1000);
-    pldmgr_autoload_abort();snapshot=wait_state(AUTOLOAD_ABORTED);CHECK(!launches);pldmgr_autoload_stop();
+    pldmgr_autoload_abort();snapshot=wait_state(AUTOLOAD_ABORTED);CHECK(!launches && sequences==2);pldmgr_autoload_stop(); /* aborted runs enter probation too */
     puts("Autoload update gate: entry waits for its update, reports updating, launches the managed slot, guard notified; abort while waiting launches nothing");
 }
 /* Return home only after a clean run in the browser Payload Manager opened,

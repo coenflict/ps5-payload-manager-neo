@@ -21,6 +21,9 @@
 int updater_start(int boot);   /* 0 started, 1 already running, -1 failure */
 void updater_stop(void);       /* cancel and join; never from the worker */
 void updater_cancel(void);     /* cancel without waiting for a running download */
+/* Main loop: repeats a startup pass that found no working network or DNS, once
+ * autoload is over. It only installs for the next launch, never launches. */
+void updater_tick(int autoload_active);
 int updater_check_now(void);   /* manual pass: fresh conditional requests */
 
 /* Map an autoload entry to its managed slot key (out empty when unmanaged)

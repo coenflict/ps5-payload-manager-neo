@@ -397,7 +397,8 @@ catalog and asset hosts. It covers upstream-first selection, catalog fallback,
 ETag/304 reuse, rate limits, tampered and non-ELF assets, policies, approval,
 rollback, the boot budget, offline/disabled boots, crash rollback, channel
 handoff/health and downloads, and a vanished server. `run_autoload_tests.py`
-covers the per-entry gate.
+covers the per-entry gate, `run_boot_guard_tests.py` the crash guard across
+restarts, handoffs and reboots.
 
 The release channel defaults to `PLDMGR_UPDATE_REPO` in `include/pldmgr.h`;
 `make PLDMGR_UPDATE_REPO=owner/repo` (or the same variable for

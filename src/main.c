@@ -16,6 +16,7 @@
 #include <string.h>
 #include <sys/syscall.h>
 #include <sys/sysctl.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include "pldmgr.h"
@@ -58,6 +59,13 @@ static struct MHD_Daemon *start_http_daemon(unsigned int port) {
     return daemon;
 }
 
+long boot_guard_boot_time(void) {
+    int mib[2] = { CTL_KERN, KERN_BOOTTIME };
+    struct timeval tv = {0};
+    size_t length = sizeof(tv);
+    return sysctl(mib, 2, &tv, &length, NULL, 0) == 0 && length == sizeof(tv) ? (long)tv.tv_sec : 0;
+}
+
 static void stop_http_daemon(struct MHD_Daemon *daemon) {
     log_stream_stop();
     MHD_stop_daemon(daemon);
@@ -92,7 +100,7 @@ int main(int argc, char *argv[]) {
     slot_migrate_legacy();
 
     /* An updated payload that took the console down last boot is restored
-     * before anything is launched. A replaced running instance means no crash. */
+     * before anything is launched. */
     int restored = boot_guard_evaluate(replaced_instance);
     if (restored) pldmgr_log("[PLDMGR] Boot guard restored %d payload(s).\n", restored);
 
@@ -142,6 +150,12 @@ int main(int argc, char *argv[]) {
 
     /* Start the MHD daemon with a 1MB stack per connection thread */
     daemon = start_http_daemon(port);
+    /* The manager that handed over may need a moment to release the port;
+     * giving up at once would also cost the user their autoload. */
+    for (int tries = 0; !daemon && tries < 10; tries++) {
+        sleep(1);
+        daemon = start_http_daemon(port);
+    }
 
     if (NULL == daemon) {
         pldmgr_log("[PLDMGR] Failed to start HTTP daemon!\n");
@@ -169,8 +183,12 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    /* Start Autoload Sequence (if config exists) */
-    pldmgr_autoload_start();
+    /* Start Autoload Sequence (if config exists), unless PM NG ran it earlier in
+     * this boot and then restarted into Neo: it would load every payload twice. */
+    if (boot_guard_autoload_already_ran())
+        pldmgr_log("[PLDMGR] Taken over from a running manager; autoload already ran in this boot.\n");
+    else
+        pldmgr_autoload_start();
 
     if (cfg.auto_browser_open) {
         char browser_url[128];
@@ -183,6 +201,10 @@ int main(int argc, char *argv[]) {
     while (http_keep_running) {
         usleep(100000); /* 100ms sleep */
         boot_guard_tick();
+        AutoloadSnapshot autoload;
+        pldmgr_autoload_get_snapshot(&autoload);
+        updater_tick(autoload.state == AUTOLOAD_WAITING || autoload.state == AUTOLOAD_COUNTDOWN ||
+                     autoload.state == AUTOLOAD_EXECUTING);
 
         /* Immediate Wake-up Recovery */
         if (resume_flag) {
@@ -268,6 +290,7 @@ int main(int argc, char *argv[]) {
     pldmgr_log("[PLDMGR] Shutting down...\n");
     updater_cancel();
     pldmgr_autoload_stop();
+    boot_guard_stopping();
 
     if (daemon)
         stop_http_daemon(daemon);

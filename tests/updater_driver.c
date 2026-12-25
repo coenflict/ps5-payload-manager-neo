@@ -7,6 +7,8 @@
 #include <time.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <netdb.h>
+#include <stdatomic.h>
 #include "pldmgr.h"
 #include "config.h"
 #include "updater.h"
@@ -30,6 +32,18 @@ int updater_test_ip(char *buf, size_t size) {
     if (getenv("UPDATER_OFFLINE")) return -1;
     snprintf(buf, size, "192.0.2.10");
     return 0;
+}
+
+/* Boot time and DNS under test control: DNS is dead (or hangs) while the file named by
+ * UPDATER_DNS_DEAD (UPDATER_DNS_HANG) exists. */
+long boot_guard_boot_time(void) { return getenv("GUARD_BOOT") ? atol(getenv("GUARD_BOOT")) : 0; }
+static atomic_int lookups;
+int updater_test_getaddrinfo(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **out) {
+    const char *dead = getenv("UPDATER_DNS_DEAD"), *hang = getenv("UPDATER_DNS_HANG");
+    lookups++;
+    if (hang && !access(hang, F_OK)) { sleep(4); return EAI_AGAIN; }
+    if (dead && !access(dead, F_OK)) return EAI_FAIL;
+    return getaddrinfo(node, service, hints, out);
 }
 
 static long long now_ms(void) {
@@ -70,6 +84,35 @@ static void pass(int argc, char **argv, int manual) {
     print_status();
 }
 
+static int pass_running(void) {
+    char *buf = malloc(1 << 20);
+    CHECK(buf && updater_status_json(buf, 1 << 20) > 0);
+    int running = strstr(buf, "\"running\":true") != NULL;
+    free(buf);
+    return running;
+}
+static void tick_for(int ms, int autoload_active) {
+    for (long long end = now_ms() + ms; now_ms() < end; usleep(5000)) updater_tick(autoload_active);
+}
+/* retry <entry> <dns-file> <recovers>: boot without DNS, sequence, then the main loop. */
+static void retry(char **argv) {
+    char key[128];
+    long long begin = now_ms();
+    CHECK(updater_start(1) == 0);
+    int rc = updater_wait_entry(argv[0], key, sizeof(key), never_cancelled, NULL);
+    printf("WAIT rc=%d ms=%lld\n", rc, now_ms() - begin);
+    while (pass_running()) usleep(5000);
+    int boot_lookups = lookups;
+    tick_for(400, 1);
+    CHECK(lookups == boot_lookups); /* never while the sequence runs */
+    if (atoi(argv[2])) CHECK(!unlink(argv[1]));
+    tick_for(2500, 0);              /* delays 25, 150 and 600 ms, then 3 s */
+    while (pass_running()) usleep(5000);
+    printf("LOOKUPS %d\n", lookups - boot_lookups);
+    updater_stop();
+    print_status();
+}
+
 int main(int argc, char **argv) {
     CHECK(argc >= 2);
     CHECK(!ensure_dir_recursive(BASE_DATA_DIR));
@@ -83,13 +126,11 @@ int main(int argc, char **argv) {
         if (!strcmp(cmd, "apply")) pass(0, NULL, 1); /* candidates come from a pass */
         int rc = !strcmp(cmd, "apply") ? updater_apply(argv[2], out, sizeof(out)) : updater_rollback(argv[2], out, sizeof(out));
         printf("\nRESULT %d %s\n", rc, out);
-    } else if (!strcmp(cmd, "guard-launch")) {
-        /* Updated payload launched, then the "console crashes" (process exits). */
-        boot_guard_updated(argv[2], argv[3]);
-        boot_guard_launching(argv[2]);
-        if (argc > 4 && !strcmp(argv[4], "done")) boot_guard_sequence_done();
-        if (argc > 4 && !strcmp(argv[4], "healthy")) { boot_guard_sequence_done(); sleep(2); boot_guard_tick(); }
-    } else if (!strcmp(cmd, "guard-eval")) printf("%d\n", boot_guard_evaluate(atoi(argv[2])));
+    } else if (!strcmp(cmd, "retry")) retry(argv + 2);
+    else if (!strcmp(cmd, "guard-boot")) { /* a start that launches the slot; the console goes down right after */
+        printf("%d\n", boot_guard_evaluate(atoi(argv[2])));
+        boot_guard_launching(argv[3]);
+    }
     else if (!strcmp(cmd, "handoff")) {
         char path[1024], version[64];
         int found = channel_select_handoff(path, sizeof(path), version, sizeof(version));
