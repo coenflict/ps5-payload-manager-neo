@@ -126,6 +126,17 @@ int main(int argc, char **argv) {
         int rc = upstream_select_release(json, size, &spec, argc > 5 && !strcmp(argv[5], "pre"), &release);
         printf("%d %s %s %s\n", rc, rc ? "-" : release.tag, rc ? "-" : release.asset_name, rc || !release.sha256[0] ? "-" : release.sha256);
         free(json);
-    } else return 2;
+    } else if (!strcmp(cmd, "inspect")) {
+        UpstreamRelease *release = malloc(sizeof(*release));
+        CHECK(release);
+        char error[160] = "";
+        int rc = upstream_inspect(argv[2], argc > 3 && !strcmp(argv[3], "pre"), release, error, sizeof(error));
+        printf("%d|%s|%s|%s|%d|%d-%d", rc, error, release->tag, release->published, release->prerelease, release->fw.min, release->fw.max);
+        for (int i = 0; i < release->asset_count; i++)
+            printf("|%s,%lld,%s", release->assets[i].name, release->assets[i].size, release->assets[i].sha256[0] ? release->assets[i].sha256 : "-");
+        printf("\n");
+        free(release);
+    } else if (!strcmp(cmd, "time")) printf("%d\n", upstream_time_compare(argv[2], argv[3]));
+    else return 2;
     return 0;
 }
