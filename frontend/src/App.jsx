@@ -14,6 +14,7 @@ import { useUpdates } from './contexts/UpdatesContext'
 import { cn, isPS5, isSystemPayload, formatSourceTag } from './utils/helpers'
 import { slug } from './utils/versions'
 import { resolveSourceDisplayName } from './utils/payloadStatus'
+import { firmwareMismatch } from './utils/catalog'
 
 // UI Components
 import Toast from './components/ui/Toast'
@@ -44,7 +45,7 @@ let toastSeq = 0
 
 function App() {
   const { t } = useTranslation();
-  const { tone, waiting, failed, firmware: updateFirmware } = useUpdates()
+  const { tone, waiting, failed, firmware: updateFirmware, reload: reloadUpdates } = useUpdates()
   const { fetchRemote, clearCache, sources } = useRepository()
   const [items, setItems] = useState([])
   const [selfUpdate, setSelfUpdate] = useState(null)
@@ -250,11 +251,12 @@ function App() {
     } catch { return null }
   }, [])
 
-  const showConfirm = (title, message, onConfirm) => {
+  const showConfirm = (title, message, onConfirm, confirmLabel) => {
     setConfirmModal({
       show: true,
       title,
       message,
+      confirmLabel,
       onConfirm: () => {
         setConfirmModal({ show: false })
         onConfirm()
@@ -503,8 +505,18 @@ function App() {
     setTimeout(() => setDownloadModal({ show: false }), 800)
   }
 
+  // Made for another firmware: say so, and only go on (force) after an explicit yes.
+  const confirmOtherFirmware = (p, sourceId, repoUrl, options, reason) => showConfirm(
+    t("storage_hub.other_firmware_title", "Install for another firmware?"),
+    `${reason}${/[.!?]$/.test(reason) ? '' : '.'} ${t("storage_hub.other_firmware_message", "It may not work, and a kernel payload can crash the console.")}`,
+    () => performInstall(p, sourceId, repoUrl, { ...options, force: true }),
+    t("payload_detail.install_anyway", "Install anyway")
+  )
+
   const handleInstall = async (p, sourceId, repoUrl, options = {}) => {
-    performInstall(p, sourceId, repoUrl, options)
+    const reason = !options.force && firmwareMismatch(p, updateFirmware || selfUpdate?.firmware, t)
+    if (reason) confirmOtherFirmware(p, sourceId, repoUrl, options, reason)
+    else performInstall(p, sourceId, repoUrl, options)
   }
 
   const performInstall = async (p, sourceId, repoUrl, options = {}) => {
@@ -519,6 +531,7 @@ function App() {
       if (repoUrl) url += `&source_url=${encodeURIComponent(repoUrl)}`
       if (options.mode) url += `&mode=${encodeURIComponent(options.mode)}`
       if (options.replaceSlot) url += `&replace_slot=${encodeURIComponent(options.replaceSlot)}`
+      if (options.force) url += '&force=1'
 
       const res = await mutationFetch(url)
       setDownloadModal((prev) => ({ ...prev, progress: 80 }))
@@ -527,11 +540,12 @@ function App() {
       if (res.ok && data?.ok) {
         setDownloadModal((prev) => ({ ...prev, progress: 100 }))
         addToast(
-          data.self_update ? t("app.toasts.self_update_downloaded", "Update downloaded — applies on next start") : t("app.toasts.payload_installed", "{{fileName}} installed", {
+          data.self_update ? t("app.toasts.self_update_downloaded", "Update downloaded. It is applied at the next start.") : t("app.toasts.payload_installed", "{{fileName}} installed", {
             fileName: displayName,
           })
         )
         await refreshPayloads()
+        reloadUpdates()
         if (data.refreshed) {
           fetchRemote(true)
         }
@@ -552,12 +566,27 @@ function App() {
               thisSource: thisRepoName,
             }
           ),
+          confirmLabel: t("storage_hub.conflict_replace", "Replace"),
           onConfirm: () =>
             performInstall(p, sourceId, repoUrl, {
+              force: options.force,
               mode: 'replace',
               replaceSlot: conflict.slot,
             }),
         })
+        return
+      } else if (data?.blocked === 'pinned') {
+        setDownloadModal({ show: false, name: '', progress: 0 })
+        showConfirm(
+          t("storage_hub.pinned_title", "This payload follows its own repository"),
+          t("storage_hub.pinned_message", "{{name}} gets its updates from a repository you chose, so the catalog does not replace it. Install updates or change the repository on the Updates page.", { name: displayName }),
+          () => navigate('updates'),
+          t("storage_hub.open_updates", "Open Updates")
+        )
+        return
+      } else if (data?.blocked === 'incompatible' && !options.force) {
+        setDownloadModal({ show: false, name: '', progress: 0 })
+        confirmOtherFirmware(p, sourceId, repoUrl, options, data.message || t("firmware.mismatch_unknown", "Not made for this console's firmware"))
         return
       } else {
         throw new Error(data?.message || t("app.toasts.install_failed", "Installation failed"))
@@ -740,7 +769,7 @@ function App() {
         footer={
           <>
             <Button onClick={() => setConfirmModal({ show: false })}>{t("app.buttons.cancel", "Cancel")}</Button>
-            <Button look="primary" onClick={confirmModal.onConfirm}>{t("app.buttons.confirm", "Confirm")}</Button>
+            <Button look="primary" onClick={confirmModal.onConfirm}>{confirmModal.confirmLabel || t("app.buttons.confirm", "Confirm")}</Button>
           </>
         }
       >
@@ -871,6 +900,12 @@ function App() {
               externalLinkUrl={externalLinkUrl}
               setExternalLinkUrl={setExternalLinkUrl}
               installingPayloadId={installingPayloadId}
+              onLaunch={loadPayload}
+              onNavigate={navigate}
+              onRefresh={refreshPayloads}
+              onSaveConfig={handleSaveConfig}
+              showConfirm={showConfirm}
+              addToast={addToast}
             />
           )}
 
