@@ -5,9 +5,11 @@ Compiles the actual updater, upstream resolver, boot guard, release channel,
 repository, sources and slot storage. Only the network-presence probe is
 replaced. Covers upstream-first updates, catalog fallback, ETag caching, rate
 limits, checksum/ELF rejection, policies, approval, rollback, the boot budget,
-offline boots, crash rollback and fork-safe self-update channels."""
+offline boots, crash rollback, fork-safe self-update channels, repository pins,
+source switches, firmware limits, publish-time ordering and ZIP assets."""
 import argparse
 import hashlib
+import io
 import sys
 import http.server
 import json
@@ -19,6 +21,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
@@ -42,6 +45,14 @@ def elf(body, *markers):
     header[0:4] = b'\x7fELF'
     header[4], header[5], header[18] = 2, 1, 62
     return bytes(header) + body + b''.join(m + b'\0' for m in markers)
+
+
+def archive(**members):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w') as z:
+        for name, content in members.items():
+            z.writestr(name.replace('__', '.'), content)
+    return out.getvalue()
 
 
 def sha(data):
@@ -118,9 +129,13 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-updater-') as temp:
         '-I' + str(build), '-Iinclude', f'-DPLDMGR_GITHUB_API="{BASE}/gh"', f'-DPLDMGR_UPDATE_REPO="{CHANNEL}"',
         '-DPLDMGR_NETWORK_WAIT_MS=300', '-DBOOT_GUARD_PROBATION_SECONDS=1']
     objects = []
-    for name in ['updater', 'upstream', 'boot_guard', 'channel', 'repository', 'sources', 'slot',
+    # A placeholder extractor rejects every archive; the driver then supplies one.
+    real_unzip = 'Placeholder' not in (ROOT / 'src/unzip.c').read_text()
+    for name in ['unzip', 'updater', 'upstream', 'boot_guard', 'channel', 'repository', 'sources', 'slot',
                  'utils', 'json_helpers', 'sha256', 'config', 'firmware']:
         extra = ['-Dpldmgr_get_local_ip=updater_test_ip'] if name == 'updater' else []
+        if name == 'updater' and not real_unzip:
+            extra.append('-Dunzip_payload=updater_test_unzip')
         obj = build / (name + '.o')
         subprocess.run(flags + extra + ['-c', f'src/{name}.c', '-o', str(obj)], cwd=ROOT, check=True)
         objects.append(str(obj))
@@ -130,7 +145,7 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-updater-') as temp:
     check(b'PLDMGR_CHANNEL:' + CHANNEL.encode() + b'\0' in binary.read_bytes(), 'channel marker survives --gc-sections')
 
     def run(*args, env=None, expect=0):
-        result = subprocess.run([str(binary), *map(str, args)], env={**os.environ, **(env or {})},
+        result = subprocess.run([str(binary), *map(str, args)], env={**os.environ, 'UPDATER_FW': '1360', **(env or {})},
                                 capture_output=True, text=True, timeout=120)
         assert result.returncode == expect, result.stdout + result.stderr
         return result
@@ -257,16 +272,18 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-updater-') as temp:
     LOCAL = elf(b'local upload')
     api = '/gh/repos/EchoStretch/kstuff-lite/releases?per_page=20'
 
+    catalog_extra = []
+
     def catalog(kstuff_version):
         server.route('/catalog.json', {'name': 'Fixture', 'payloads': [
             {'name': 'kstuff-lite', 'filename': f'kstuff-lite_{kstuff_version}.elf', 'url': f'{BASE}/mirror/kstuff-{kstuff_version}.elf',
-             'version': kstuff_version, 'checksum': sha(K[kstuff_version]), 'last_update': '2026-09-20',
+             'version': kstuff_version, 'checksum': sha(K[kstuff_version]), 'description': 'Kernel stuff. Supports Firmware 1.00-13.60', 'last_update': '2026-09-20',
              'source': 'https://github.com/EchoStretch/kstuff-lite/releases',
              'source_direct': 'https://github.com/EchoStretch/kstuff-lite/releases/download/v1.11/kstuff.elf'},
             {'name': 'ShadowMountPlus', 'filename': 'ShadowMountPlus_1.7.elf', 'url': f'{BASE}/mirror/smp-1.7.elf',
              'version': '1.7', 'checksum': sha(SMP17), 'extract_file': 'shadowmountplus.elf',
              'source': 'https://github.com/drakmor/ShadowMountPlus/releases',
-             'source_direct': 'https://github.com/drakmor/ShadowMountPlus/releases/download/1.7/SMP_1.7.zip'}]})
+             'source_direct': 'https://github.com/drakmor/ShadowMountPlus/releases/download/1.7/SMP_1.7.zip'}, *catalog_extra]})
         server.route(f'/mirror/kstuff-{kstuff_version}.elf', K[kstuff_version])
         (data / ('repo_cache_' + slot_hash(CATALOG_URL) + '.json.ts')).unlink(missing_ok=True)
 
@@ -293,6 +310,8 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-updater-') as temp:
     local = install('local', 'manual', 'manual.elf', LOCAL, origin='web_upload')
     (data / 'autoload.txt').write_text(f'{kstuff}\n!500\nShadowMountPlus_1.6.elf\n{local}\n')
     (data / 'favorites.txt').write_text('ShadowMountPlus_1.6.elf\n')
+    # Kernel payloads default to notify; this one's user chose otherwise.
+    check(run('settings', json.dumps({'payloads': {kstuff: {'policy': 'safe'}}})).stdout.strip() == '0')
     catalog('v1.11')
     server.route('/mirror/smp-1.7.elf', SMP17)
     upstream('v1.12', 'v1.11', etag='"r1"')
@@ -415,6 +434,234 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-updater-') as temp:
     check(items(doc)[kstuff]['state'] == 'disabled' and 'rc=0' in waits)
     check(run('settings', json.dumps({'enabled': True, 'budget': 20})).stdout.strip() == '0')
 
+    # ── Kernel payload defaults and firmware limits ───────────
+    settings = lambda key, **values: check(run('settings', json.dumps({'payloads': {key: values}})).stdout.strip() == '0', values)
+    saved_prefs = lambda key: json.loads((data / 'updates.json').read_text())['payloads'].get(key, {})
+    NG = {v: elf(f'official kstuff-ng {v}'.encode()) for v in ['v1.04', 'v1.05']}
+    ng_entry = {'name': 'kstuff-ng', 'filename': 'kstuff-ng_v1.05.elf', 'url': f'{BASE}/mirror/kstuff-ng.elf', 'version': 'v1.05',
+                'checksum': sha(NG['v1.05']), 'last_update': '2026-12-01', 'author': 'EchoStretch',
+                'description': 'Kernel stuff. Supports Firmware 1.00-13.60',
+                'source': 'https://github.com/EchoStretch/kstuff-ng/releases',
+                'source_direct': 'https://github.com/EchoStretch/kstuff-ng/releases/download/v1.05/kstuff.elf'}
+    catalog_extra.append(ng_entry)
+    server.route('/mirror/kstuff-ng.elf', NG['v1.05'])
+    catalog('v1.14')
+    ng = install('repo', f'kstuff-ng@{h}', 'kstuff-ng_v1.04.elf', NG['v1.04'], id='kstuff-ng', source_url=CATALOG_URL, name='kstuff-ng',
+                 version='v1.04', checksum=sha(NG['v1.04']), url=ng_entry['url'], source=ng_entry['source'], description=ng_entry['description'],
+                 source_direct='https://github.com/EchoStretch/kstuff-ng/releases/download/v1.04/kstuff.elf')
+    fw1423 = {'UPDATER_FW': '1423'}
+
+    # No saved choice: kernel payloads only announce, others stay "safe".
+    doc, _ = status('manual')
+    state = items(doc)[ng]
+    check(doc['firmware'] == '13.60')
+    check(state['state'] == 'available' and state['latest'] == 'v1.05' and state['fw'] == 'ok' and meta(ng)['version'] == 'v1.04', state)
+    check((state['sensitive'], state['policy'], state['policy_default'], state['policy_explicit'], state['pinned'],
+           state['fw_min'], state['fw_max']) == (True, 'notify', 'notify', False, False, 100, 1360), state)
+    state = items(doc)[smp]
+    check((state['sensitive'], state['policy'], state['policy_default'], state['policy_explicit'], state['fw']) ==
+          (False, 'safe', 'safe', False, 'unknown'), state)
+    settings(ng, skip='')
+    check('policy' not in saved_prefs(ng) and saved_prefs(kstuff)['policy'] == 'auto', 'only a chosen policy is written')
+
+    # Incompatible under every policy, also "auto"; unknown firmware holds back.
+    settings(ng, policy='auto')
+    doc, _ = status('manual', env=fw1423)
+    state = items(doc)[ng]
+    check(doc['firmware'] == '14.23' and state['state'] == 'incompatible' and state['fw'] == 'incompatible' and state['policy_explicit'], state)
+    check('1.00-13.60' in state['message'] and '14.23' in state['message'] and meta(ng)['version'] == 'v1.04', state)
+    doc, _ = status('manual', env={'UPDATER_FW': '0'})
+    state = items(doc)[ng]
+    check(doc['firmware'] == '' and state['state'] == 'approval' and state['fw'] == 'unknown' and meta(ng)['version'] == 'v1.04', state)
+    out = run('apply', ng, env=fw1423).stdout
+    check('RESULT -1' in out and '"incompatible":true' in out and meta(ng)['version'] == 'v1.04', out)
+
+    # ── Pinned repository ─────────────────────────────────────
+    FORK = 'Fenix46/kstuff-ng-14.23'
+    fork_api = f'/gh/repos/{FORK}/releases?per_page=20'
+    F = {v: elf(f'fork kstuff {v}'.encode()) for v in ['v0.1.1', 'v0.1.2', 'v0.1.3']}
+    for version, content in F.items():
+        server.route(f'/dl/fork/{version}/kstuff.elf', content)
+
+    def release(tag, when, content, url, body=None, name='kstuff.elf', prerelease=False):
+        return {'tag_name': tag, 'name': tag, 'body': body, 'draft': False, 'prerelease': prerelease, 'published_at': when,
+                'assets': [{'name': name, 'browser_download_url': url, 'size': len(content), 'digest': 'sha256:' + sha(content)}]}
+
+    def fork(*versions, body=None):
+        server.route(fork_api, [release(v, f'2026-12-2{v[-1]}T10:00:00Z', F[v], f'{BASE}/dl/fork/{v}/kstuff.elf', body) for v in versions])
+
+    # The catalog's newer, compatible v1.05 is neither candidate nor fallback:
+    # not while the pinned repository fails in any way, and not under "auto".
+    settings(ng, repo=FORK)
+    limited = {'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': str(int(time.time()) + 3600)}
+    for body, code, headers, expected in [
+        (b'oops', 500, {}, 'HTTP 500'), ({'message': 'Not Found'}, 404, {}, 'was not found'),
+        (b'[{"tag_name":"v0.1.2","assets":[', 200, {}, 'malformed'), ([None], 200, {}, 'malformed'),
+        ([{'tag_name': 'v1', 'assets': [{'name': 'readme.txt', 'browser_download_url': BASE + '/x'}]}], 200, {}, 'No matching'),
+        ([release('v1-rc1', '2026-12-20T10:00:00Z', b'x', BASE + '/x')], 200, {}, 'Only prereleases'),
+        ({'message': 'API rate limit exceeded'}, 403, limited, 'rate limit')]:
+        server.route(fork_api, body, status=code, headers=headers)
+        for cached in (data / 'upstream').glob('upstream_*'):
+            cached.unlink()
+        doc, _ = status('manual')
+        state = items(doc)[ng]
+        check(state['state'] == 'current' and expected in state['message'] and not state['latest'], state)
+        check(meta(ng)['version'] == 'v1.04' and payload_bytes(ng) == NG['v1.04'], state)
+    (data / 'upstream' / 'upstream_ratelimit').unlink()
+
+    # The fork's lower version is offered as a switch, never installed alone.
+    fork('v0.1.1', 'v0.1.2')
+    doc, _ = status('manual', env=fw1423)
+    state = items(doc)[ng]
+    check((state['state'], state['latest'], state['source'], state['pinned'], state['fw'], state['upstream']) ==
+          ('switch', 'v0.1.2', 'upstream', True, 'unknown', FORK), state)
+    check(meta(ng)['version'] == 'v1.04' and FORK in state['message'], state)
+    out = run('apply', ng, env=fw1423).stdout
+    check('RESULT 0' in out and meta(ng)['version'] == 'v0.1.2' and payload_bytes(ng) == F['v0.1.2'], out)
+    check(meta(ng)['source'] == f'https://github.com/{FORK}/releases' and not meta(ng)['description'], meta(ng))
+    check((payloads / ng / '.previous' / 'kstuff-ng_v1.04.elf').read_bytes() == NG['v1.04'])
+    for env in (fw1423, {'UPDATER_FW': '1360'}, {'UPDATER_FW': '0'}):
+        doc, _ = status('manual', env=env)
+        state = items(doc)[ng]
+        check(state['state'] == 'current' and not state['latest'] and meta(ng)['version'] == 'v0.1.2', state)
+
+    # Gate for the other install paths, with v0.1.2 installed from the pin.
+    official = 'https://github.com/EchoStretch/kstuff-ng/releases'
+    own = f'https://github.com/{FORK}/releases'
+    gate = lambda key, version, source, low=0, high=0, text='', env=fw1423: run(
+        'gate', key, version, source, low, high, text, env=env).stdout.strip().split('|')
+    out = gate(ng, 'v1.05', official, 100, 1360)
+    check(out[:2] == ['pinned', 'pinned'] and FORK in out[2], out)
+    check(gate(ng, 'v0.1.3', own)[:2] == ['allow', 'allow'], 'auto on the pinned source accepts unknown firmware')
+    check(gate(ng, 'v0.1.3', own, 100, 1360)[:2] == ['incompatible', 'incompatible'])
+    check(gate(ng, 'v0.1.3', own, 0, 0, 'Supports Firmware 1.00-13.60')[:2] == ['incompatible', 'incompatible'])
+    check(gate(ng, 'v0.1.3', own, 1400, 1442, 'Supports Firmware 1.00-13.60')[:2] == ['allow', 'allow'], 'numbers beat the description')
+    settings(ng, skip='v0.1.3')
+    check(gate(ng, 'v0.1.3', own)[:2] == ['allow', 'off'])
+    settings(ng, skip='', policy='off')
+    check(gate(ng, 'v0.1.3', own)[:2] == ['allow', 'off'])
+    settings(ng, policy='')
+    out = gate(ng, 'v0.1.3', own, 1400, 1442)
+    check(out[:2] == ['allow', 'held'] and 'approval' in out[2], out)
+    check('policy' not in saved_prefs(ng) and saved_prefs(ng)['repo'] == FORK)
+    check(gate(smp, '1.8', official)[:2] == ['allow', 'allow'] and gate(smp, '2.0', official)[:2] == ['allow', 'held'])
+    check(gate(smp, '1.8', official, 0, 1200)[:2] == ['incompatible', 'incompatible'])
+    check(gate('-', 'v1.05', official, 100, 1360)[:2] == ['incompatible', 'incompatible'])
+    check(gate('-', 'v1.05', official, 100, 1360, env={'UPDATER_FW': '0'})[:2] == ['allow', 'allow'])
+
+    # Newer fork release: default notify, "safe" wants a stated firmware,
+    # release notes can rule it out, explicit "auto" on the pin installs.
+    fork('v0.1.1', 'v0.1.2', 'v0.1.3')
+    doc, _ = status('manual', env=fw1423)
+    check(items(doc)[ng]['state'] == 'available' and items(doc)[ng]['latest'] == 'v0.1.3', items(doc)[ng])
+    settings(ng, policy='safe')
+    doc, _ = status('manual', env=fw1423)
+    check(items(doc)[ng]['state'] == 'approval' and '14.23' in items(doc)[ng]['message'], items(doc)[ng])
+    settings(ng, policy='auto')
+    fork('v0.1.1', 'v0.1.2', 'v0.1.3', body='Supports PS5 firmware 14.00-14.10')
+    doc, _ = status('manual', env=fw1423)
+    state = items(doc)[ng]
+    check((state['state'], state['fw_min'], state['fw_max']) == ('incompatible', 1400, 1410) and meta(ng)['version'] == 'v0.1.2', state)
+    fork('v0.1.1', 'v0.1.2', 'v0.1.3')
+    doc, _ = status('manual', env=fw1423)
+    check(items(doc)[ng]['state'] == 'updated' and payload_bytes(ng) == F['v0.1.3'], items(doc)[ng])
+    # A forced install overrides the firmware warning only.
+    out = run('rollback', ng).stdout
+    settings(ng, skip='')
+    fork('v0.1.1', 'v0.1.2', 'v0.1.3', body='Supports PS5 firmware 14.00-14.10')
+    out = run('apply', ng, env=fw1423).stdout
+    check('"incompatible":true' in out and meta(ng)['version'] == 'v0.1.2', out)
+    out = run('apply', ng, 'force', env=fw1423).stdout
+    check('RESULT 0' in out and meta(ng)['version'] == 'v0.1.3', out)
+
+    # An offer made before the source changed can't be installed afterwards.
+    out = run('settings-apply', ng, json.dumps({'payloads': {ng: {'repo': ''}}})).stdout
+    check('RESULT -1' in out and meta(ng)['version'] == 'v0.1.3', out)
+    settings(ng, repo=FORK)
+
+    # Uploaded file that is one of the fork's releases: recognised, not a switch.
+    upload = install('local', 'my-upload', 'my-upload.elf', F['v0.1.2'], origin='web_upload')
+    settings(upload, repo=FORK)
+    doc, _ = status('manual', env=fw1423)
+    state = items(doc)[upload]
+    check(state['sensitive'] and state['policy'] == 'notify', 'the followed repository marks a neutral file name as a kernel payload')
+    check(state['installed'] == 'v0.1.2' and state['latest'] == 'v0.1.3' and state['state'] == 'incompatible', state)
+    check(meta(upload)['version'] == 'v0.1.2' and meta(upload)['checksum'] == sha(F['v0.1.2']) and
+          meta(upload)['origin_detail'] == f'{BASE}/dl/fork/v0.1.2/kstuff.elf', meta(upload))
+    check(payload_bytes(upload) == F['v0.1.2'] and not (payloads / upload / '.previous').exists())
+    # Any other bytes stay an explicit switch.
+    (payloads / upload / 'my-upload.elf').write_bytes(LOCAL)
+    (payloads / upload / 'meta.json').write_text(json.dumps({'schema': 2, 'kind': 'local', 'filename': 'my-upload.elf', 'origin': 'web_upload'}))
+    fork('v0.1.1', 'v0.1.2')
+    settings(upload, policy='auto')
+    doc, _ = status('manual', env=fw1423)
+    check(items(doc)[upload]['state'] == 'switch' and payload_bytes(upload) == LOCAL, items(doc)[upload])
+
+    # A file written by Neo 0.7.1 loads unchanged; its saved "safe" stays.
+    before = (data / 'updates.json').read_text()
+    old = {'enabled': True, 'budget': 7, 'self_update': False, 'payloads': {
+        ng: {'policy': 'safe', 'prerelease': False, 'unverified': False, 'repo': '', 'asset': '', 'skip': 'v9'}}}
+    (data / 'updates.json').write_text(json.dumps(old))
+    doc, _ = status('status')
+    state = items(doc)[ng]
+    check((doc['budget'], doc['self_update'], state['policy'], state['policy_explicit'], state['skip']) == (7, False, 'safe', True, 'v9'), state)
+    check(run('settings', '{}').stdout.strip() == '0' and json.loads((data / 'updates.json').read_text()) == old)
+    (data / 'updates.json').write_text(before)
+
+    # ── Publish order and archives ────────────────────────────
+    # ShadowMountPlus, all on one day: 1.7beta13a, the typo 1.17beta13b, 1.7beta14a.
+    beta_api = '/gh/repos/drakmor/SMPBeta/releases?per_page=20'
+    B = {v: elf(f'smp {v}'.encode()) for v in ['1.6', '1.7beta13a', '1.17beta13b', '1.7beta14a']}
+    beta_releases = []
+    for version, when in [('1.7beta13a', '2026-12-23T09:00:00Z'), ('1.17beta13b', '2026-12-23T12:00:00Z'), ('1.7beta14a', '2026-12-23T18:00:00Z')]:
+        packed = archive(shadowmountplus__elf=B[version], helper__elf=elf(b'helper'), readme__txt=b'hi')
+        server.route(f'/dl/beta/{version}.zip', packed)
+        beta_releases.append(release(version, when, packed, f'{BASE}/dl/beta/{version}.zip', name=f'SMP_{version}.zip', prerelease=True))
+    catalog_extra.append({'name': 'SMP Beta', 'id': 'smp-beta', 'filename': 'SMP_1.6.elf', 'url': f'{BASE}/mirror/smp-1.6.elf', 'version': '1.6',
+                          'checksum': sha(B['1.6']), 'extract_file': 'ShadowMountPlus.elf', 'source': 'https://github.com/drakmor/SMPBeta/releases',
+                          'source_direct': 'https://github.com/drakmor/SMPBeta/releases/download/1.6/SMP_1.6.zip'})
+    catalog('v1.14')
+    beta = install('repo', f'smp-beta@{h}', 'SMP_1.6.elf', B['1.6'], id='smp-beta', source_url=CATALOG_URL, name='SMP Beta', version='1.6',
+                   checksum=sha(B['1.6']), source='https://github.com/drakmor/SMPBeta/releases')
+    settings(beta, prerelease=True)
+    for count, version in [(1, '1.7beta13a'), (2, '1.17beta13b'), (3, '1.7beta14a')]:
+        server.route(beta_api, beta_releases[:count][::-1])
+        doc, _ = status('manual')
+        state = items(doc)[beta]
+        check(state['state'] == 'updated' and meta(beta)['version'] == version and payload_bytes(beta) == B[version], (version, state))
+        check(meta(beta)['filename'].endswith('.elf') and meta(beta)['checksum'] == sha(B[version]), meta(beta))
+    doc, _ = status('manual')
+    check(items(doc)[beta]['state'] == 'current' and meta(beta)['version'] == '1.7beta14a', 'the higher typo tag is not newer')
+
+    # Pinned Gitea repository shipping an archive with one payload.
+    tool = install('local', 'tool', 'tool.elf', LOCAL, origin='web_upload')
+    tool_api = '/api/v1/repos/dev/tool/releases?limit=20'
+    settings(tool, repo=f'{BASE}/dev/tool', policy='auto')
+    T1, T2 = elf(b'tool 1'), elf(b'tool 2')
+    good, bad, empty = archive(tool__elf=T1, notes__txt=b'x'), archive(tool__elf=T2), archive(notes__txt=b'x')
+    link = lambda name: f'{BASE}/dev/tool/releases/download/{name}/tool.zip'
+    for name, content in [('1.0', good), ('1.1', bad), ('1.2', empty)]:
+        server.route(f'/dev/tool/releases/download/{name}/tool.zip', content)
+    releases = [release('1.0', '2026-12-01T10:00:00+01:00', good, link('1.0'), name='tool.zip')]
+    server.route(tool_api, releases)
+    doc, _ = status('manual')
+    check(items(doc)[tool]['state'] == 'switch' and not items(doc)[tool]['sensitive'], items(doc)[tool])
+    out = run('apply', tool).stdout
+    check('RESULT 0' in out and payload_bytes(tool) == T1 and meta(tool)['origin_detail'] == link('1.0'), out)
+    releases.append(release('1.1', '2026-12-02T10:00:00+01:00', empty, link('1.1'), name='tool.zip'))
+    server.route(tool_api, releases)
+    doc, _ = status('manual')
+    check(items(doc)[tool]['state'] == 'failed' and 'Checksum mismatch' in items(doc)[tool]['message'], items(doc)[tool])
+    releases[1] = release('1.2', '2026-12-02T10:00:00+01:00', empty, link('1.2'), name='tool.zip')
+    server.route(tool_api, releases)
+    doc, _ = status('manual')
+    check(items(doc)[tool]['state'] == 'failed' and 'Archive not usable' in items(doc)[tool]['message'], items(doc)[tool])
+    check(payload_bytes(tool) == T1 and meta(tool)['version'] == '1.0' and not list(payloads.glob('.download-*')))
+    releases[1] = release('1.1', '2026-12-02T10:00:00+01:00', bad, link('1.1'), name='tool.zip')
+    server.route(tool_api, releases)
+    doc, _ = status('manual')
+    check(items(doc)[tool]['state'] == 'updated' and payload_bytes(tool) == T2, items(doc)[tool])
+
     # ── Boot guard ────────────────────────────────────────────
     current = meta(kstuff)['version']
     prior = json.loads((payloads / kstuff / '.previous' / 'meta.json').read_text())['version']
@@ -476,11 +723,16 @@ with tempfile.TemporaryDirectory(prefix='pldmgr-updater-') as temp:
     check(out[0] == 'error' and 'Embedded version' in out[3], out)
 
     # ── Server gone: every failure keeps the installed payloads ──
-    snapshot = {key: payload_bytes(key) for key in [kstuff, smp, local]}
+    snapshot = {key: payload_bytes(key) for key in [kstuff, smp, local, ng, beta, tool]}
+    for cached in (data / 'upstream').glob('upstream_*'):
+        cached.unlink()
     server.shutdown(); server.server_close()
     doc, waits = status('manual')
     check(all(payload_bytes(key) == value for key, value in snapshot.items()))
     check(items(doc)[kstuff]['state'] in ('current', 'failed', 'disabled'), items(doc)[kstuff])
+    state = items(doc)[ng]
+    check(state['state'] == 'current' and not state['latest'] and 'GitHub could not be reached' in state['message'], state)
     check(not list(payloads.glob('.download-*')) and not list(selfdir.glob('.download-*')))
     print(f'Updater: {checks} checks passed (upstream-first, catalog fallback, ETag/304, rate limit, checksum/ELF '
-          'rejection, policies, approval, rollback, boot budget, offline, crash guard, release channel)')
+          'rejection, policies, approval, rollback, boot budget, offline, crash guard, release channel, '
+          'pins, source switches, firmware limits, publish order, archives, install gate)')

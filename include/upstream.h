@@ -61,9 +61,20 @@ int upstream_parse_repo(const char *text, UpstreamSpec *spec);
 int upstream_derive_pattern(const char *asset_url_or_name, const char *version,
                             char *out, size_t size);
 
+/* The same for a catalog's upstream .zip asset (-1 for anything else). */
+int upstream_derive_archive_pattern(const char *asset_url_or_name, const char *version,
+                                    char *out, size_t size);
+int upstream_archive_name(const char *name); /* nonzero for *.zip */
+
 int upstream_glob_match(const char *pattern, const char *name);
 
 int upstream_api_url(const UpstreamSpec *spec, char *out, size_t size);
+
+int upstream_same_repo(const UpstreamSpec *a, const UpstreamSpec *b);
+/* Release page of the repository, "https://github.com/owner/repo/releases". */
+int upstream_releases_url(const UpstreamSpec *spec, char *out, size_t size);
+/* Whether url is a page or download below this repository. */
+int upstream_url_in_repo(const UpstreamSpec *spec, const char *url);
 
 /* Compare two release timestamps (RFC 3339, offsets honoured): <0, 0 or >0.
  * A missing or unreadable one is older than any other. */
@@ -92,6 +103,17 @@ enum {
 int upstream_check(const UpstreamSpec *spec, int allow_prerelease, long max_age,
                    const char *cache_dir, UpstreamRelease *out, int *from_cache,
                    char *error, size_t error_size);
+
+/* Find a published release in the list the last upstream_check or
+ * upstream_inspect of this repository cached (never uses the network): by tag,
+ * or else by the SHA-256 or download URL of one of its payload assets, which
+ * is then the selected asset in out. Any criterion may be NULL or empty.
+ * Returns 0, or -1 when the list doesn't have it. */
+int upstream_lookup(const UpstreamSpec *spec, const char *cache_dir, const char *tag,
+                    const char *sha256, const char *url, UpstreamRelease *out);
+
+/* Make the next upstream_check ask the server, whatever max_age says. */
+void upstream_expire(const UpstreamSpec *spec, const char *cache_dir);
 
 /* What a repository offers right now, for showing it to the user before a
  * payload is installed from it: its most recently published release (stable

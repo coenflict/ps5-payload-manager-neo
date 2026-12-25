@@ -15,6 +15,8 @@
 #include "channel.h"
 #include "json_helpers.h"
 #include "slot.h"
+#include "firmware.h"
+#include "update_policy.h"
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 
@@ -46,6 +48,60 @@ static void print_status(void) {
     free(buf);
 }
 
+int firmware_console(void) { const char *fw = getenv("UPDATER_FW"); return fw ? atoi(fw) : 0; }
+
+/* Stands in for src/unzip.c while that is a placeholder: stored members only. */
+int updater_test_unzip(const char *zip_path, const char *member, const char *out_path, size_t limit,
+                       char *name, size_t name_size, char *error, size_t error_size) {
+    char *data = NULL; size_t size = 0;
+    int found = 0;
+    (void)limit;
+    remove(out_path);
+    CHECK(!read_file_text(zip_path, &data, &size));
+    for (size_t at = 0; at + 30 < size && !memcmp(data + at, "PK\3\4", 4);) {
+        const unsigned char *h = (const unsigned char *)data + at;
+        size_t length = h[18] | h[19] << 8 | h[20] << 16, name_length = h[26] | h[27] << 8;
+        char leaf[256];
+        snprintf(leaf, sizeof(leaf), "%.*s", (int)name_length, data + at + 30);
+        const char *ext = strrchr(leaf, '.');
+        at += 30 + name_length + (h[28] | h[29] << 8);
+        if (ext && !strcmp(ext, ".elf") && (!member[0] || upstream_glob_match(member, leaf)) && !found++) {
+            snprintf(name, name_size, "%s", leaf);
+            CHECK(!write_file_text(out_path, data + at, length));
+        }
+        at += length;
+    }
+    free(data);
+    if (found == 1) return 0;
+    remove(out_path);
+    snprintf(error, error_size, "%s", found ? "several payloads inside" : "no payload inside");
+    return -1;
+}
+
+static const char *gate_name(UpdateGate gate) {
+    static const char *names[] = { "allow", "pinned", "off", "held", "incompatible" };
+    return names[gate];
+}
+
+/* gate <slot> <version> <source> <fw_min> <fw_max> <description>: UI verdict, API verdict, API reason */
+static void gate(char **argv) {
+    SlotMeta *meta = calloc(1, sizeof(*meta));
+    RepoPayload *entry = calloc(1, sizeof(*entry));
+    char dir[640], reason[256];
+    CHECK(meta && entry);
+    snprintf(dir, sizeof(dir), "%s/%s", PAYLOADS_STORAGE_DIR, argv[0]);
+    CHECK(argv[0][0] == '-' || !slot_read_meta(dir, meta));
+    snprintf(entry->version, sizeof(entry->version), "%s", argv[1]);
+    snprintf(entry->source, sizeof(entry->source), "%s", argv[2]);
+    entry->fw_min = atoi(argv[3]); entry->fw_max = atoi(argv[4]);
+    snprintf(entry->description, sizeof(entry->description), "%s", argv[5]);
+    const SlotMeta *installed = argv[0][0] == '-' ? NULL : meta;
+    UpdateGate ui = update_policy_gate(installed, entry, 0, NULL, 0);
+    UpdateGate api = update_policy_gate(installed, entry, 1, reason, sizeof(reason));
+    printf("%s|%s|%s\n", gate_name(ui), gate_name(api), reason);
+    free(meta); free(entry);
+}
+
 /* pass [entry...]: boot pass; each entry is waited for like autoload would. */
 static void pass(int argc, char **argv, int manual) {
     CHECK(manual ? updater_check_now() == 0 : updater_start(1) == 0);
@@ -57,15 +113,22 @@ static void pass(int argc, char **argv, int manual) {
     }
     /* Join the pass so results and files are final. */
     char *buf = malloc(1 << 20);
-    CHECK(buf);
+    SlotMeta *slots = NULL; size_t count = 0;
+    RepoPayload *entry = calloc(1, sizeof(*entry));
+    CHECK(buf && entry && !slot_list_all(&slots, &count));
+    snprintf(entry->version, sizeof(entry->version), "v99");
     long long end = now_ms() + 30000;
     for (;;) {
+        /* Other threads ask the gate while the worker decides and installs. */
+        char reason[256];
+        for (size_t i = 0; i < count; i++) update_policy_gate(&slots[i], entry, 1, reason, sizeof(reason));
         CHECK(updater_status_json(buf, 1 << 20) > 0);
         if (strstr(buf, "\"running\":false")) break;
         CHECK(now_ms() < end);
         usleep(20000);
     }
-    free(buf);
+    free(buf); free(entry);
+    slot_free_all(slots);
     updater_stop();
     print_status();
 }
@@ -81,8 +144,15 @@ int main(int argc, char **argv) {
     else if (!strcmp(cmd, "apply") || !strcmp(cmd, "rollback")) {
         char out[1024];
         if (!strcmp(cmd, "apply")) pass(0, NULL, 1); /* candidates come from a pass */
-        int rc = !strcmp(cmd, "apply") ? updater_apply(argv[2], out, sizeof(out)) : updater_rollback(argv[2], out, sizeof(out));
+        int rc = !strcmp(cmd, "apply") ? updater_apply(argv[2], argc > 3 && !strcmp(argv[3], "force"), out, sizeof(out)) : updater_rollback(argv[2], out, sizeof(out));
         printf("\nRESULT %d %s\n", rc, out);
+    } else if (!strcmp(cmd, "gate")) { CHECK(argc == 8); gate(argv + 2);
+    } else if (!strcmp(cmd, "settings-apply")) {
+        /* An offer from before the settings changed. */
+        char out[1024];
+        pass(0, NULL, 1);
+        CHECK(!updater_settings_json(argv[3]));
+        printf("\nRESULT %d %s\n", updater_apply(argv[2], 1, out, sizeof(out)), out);
     } else if (!strcmp(cmd, "guard-launch")) {
         /* Updated payload launched, then the "console crashes" (process exits). */
         boot_guard_updated(argv[2], argv[3]);

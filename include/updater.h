@@ -15,8 +15,14 @@
  * network always fall back to the installed payload.
  *
  * Policies per payload: "auto" installs any newer verified release, "safe"
- * (default) holds major-version changes for approval, "notify" only reports,
- * "off" skips the payload entirely. Prereleases are opt-in per payload. */
+ * holds major-version changes for approval, "notify" only reports, "off" skips
+ * the payload entirely. Without a saved choice kernel payloads get "notify"
+ * and everything else "safe". Prereleases are opt-in per payload.
+ *
+ * A payload pinned to a repository follows only that repository, by publish
+ * time. A build from elsewhere is replaced only when the user asks for it
+ * (state "switch"), and a release that declares another firmware is never
+ * installed without force (state "incompatible"). */
 
 int updater_start(int boot);   /* 0 started, 1 already running, -1 failure */
 void updater_stop(void);       /* cancel and join; never from the worker */
@@ -35,8 +41,9 @@ int updater_boot_waiting(void); /* autoload status: waiting on updates */
 size_t updater_status_json(char *buf, size_t size);
 /* Partial settings update. 0, CONFIG_INVALID or -1 (persistence failure). */
 int updater_settings_json(const char *json);
-/* Explicit approval: install the available version of one slot now. */
-int updater_apply(const char *slot_key, char *out_json, size_t size);
+/* Explicit approval: install the available version of one slot now. force is
+ * needed for a release that declares another firmware. */
+int updater_apply(const char *slot_key, int force, char *out_json, size_t size);
 /* Restore the retained version and skip the version it replaced. */
 int updater_rollback(const char *slot_key, char *out_json, size_t size);
 /* Never install this exact version automatically again. */

@@ -23,6 +23,7 @@ typedef struct RepoPayload {
     char details_url[1024];
     char asset_pattern[128]; /* upstream asset selector hint from the catalog */
     char extract_file[256];  /* nonempty: upstream asset is an archive */
+    int fw_min, fw_max;      /* supported firmware, major*100+minor; 0 = open/unknown */
 } RepoPayload;
 
 #define PLDMGR_PAYLOAD_DOWNLOAD_LIMIT ((size_t)512 * 1024 * 1024)

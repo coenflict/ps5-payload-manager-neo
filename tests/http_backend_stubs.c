@@ -147,8 +147,8 @@ int updater_settings_json(const char *data) {
     test_mutation_calls++; test_post_size = strlen(data);
     return strcmp(data, "invalid_test") == 0 ? CONFIG_INVALID : 0;
 }
-int updater_apply(const char *slot, char *out, size_t size) {
-    test_mutation_calls++; json(out, size, "{\"ok\":false,\"message\":\"stub\"}"); return slot ? 0 : -1;
+int updater_apply(const char *slot, int force, char *out, size_t size) {
+    (void)force; test_mutation_calls++; json(out, size, "{\"ok\":false,\"message\":\"stub\"}"); return slot ? 0 : -1;
 }
 int updater_rollback(const char *slot, char *out, size_t size) {
     test_mutation_calls++; json(out, size, "{\"ok\":false,\"message\":\"stub\"}"); return slot ? 0 : -1;
