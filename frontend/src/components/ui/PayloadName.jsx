@@ -19,7 +19,7 @@ const PayloadName = ({ path = '', version: repoVersion, className, versionClassN
   if (repoVersion) version = repoVersion;
   if (hideVersion) version = null;
   if (isDelay) {
-    displayName = t("autoload.delay_item", "Delay ({{seconds}}s)", { seconds: delaySeconds || 1 });
+    displayName = t("autoload.delay_item", "{{seconds}} s delay", { seconds: delaySeconds || 1 });
   }
 
   const containerRef = useRef(null);

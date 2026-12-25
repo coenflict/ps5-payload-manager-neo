@@ -1,14 +1,37 @@
 import { saveConfigOnExit } from '../../utils/mutationRequest'
-import React, { useState, useEffect, useMemo, useCallback, useSyncExternalStore } from 'react'
-import { RefreshCw, Loader2, ArrowLeft, ArrowRight, Activity, Zap, ChevronUp, ChevronDown, Trash2, Globe } from 'lucide-react'
-import { cn, isPS5, isSystemPayload, parsePayloadName, formatSourceTag } from '../../utils/helpers'
+import React, { useState, useEffect, useMemo, useCallback, useRef, useSyncExternalStore } from 'react'
+import { ArrowDown, ArrowLeft, ArrowUp, ListOrdered, Loader2, Plus, Timer, Trash2 } from 'lucide-react'
+import { cn, cleanDisplayName, isSystemPayload, parsePayloadName, formatSourceTag } from '../../utils/helpers'
 import { useTranslation } from 'react-i18next'
-import PayloadName from '../ui/PayloadName'
-import PayloadIcon from '../ui/PayloadIcon'
+import Button, { IconButton } from '../ui/Button'
+import LightTrack from '../ui/LightTrack'
 import Modal from '../ui/Modal'
+import { EmptyState, PageHeader } from '../ui/Page'
+import PayloadIcon from '../ui/PayloadIcon'
+import Status, { Chip } from '../ui/Status'
+import Toggle from '../ui/Toggle'
 import { createAutoloadEditorSession } from '../../utils/autoloadEditorSession'
+import { installedBuildUnsupported, isDelayToken, loaderNeedsDelay, parseDelay } from '../../utils/autoloadAdvice'
 import { useRepository } from '../../contexts/RepositoryContext'
+import { useUpdates } from '../../contexts/UpdatesContext'
 import { isOfficialSource } from '../../utils/payloadStatus'
+import { ATTENTION_STATES } from '../../utils/updateTone'
+
+const START_DELAYS = [0, 3, 5, 10, 20, 30]
+const isKstuff = name => String(name || '').toLowerCase().includes('kstuff')
+
+const PayloadText = ({ meta, className }) => (
+  <span className="block min-w-0 flex-1">
+    <span className={cn('block font-display font-bold text-xl md:text-2xl leading-tight truncate text-fg', className)}>{meta.displayName}</span>
+    {(meta.version || meta.sourceName || meta.author) && (
+      <span className="flex items-center mt-1 min-w-0">
+        {meta.version && <Chip className="shrink-0 mr-2 max-w-[75%]">{meta.version}</Chip>}
+        {meta.sourceName && <Chip className={cn('mr-2 min-w-0', meta.version && 'hidden lg:inline-flex')} title={meta.sourceName}>{formatSourceTag(meta.sourceName)}</Chip>}
+        {meta.author && <span className="text-base leading-snug text-faint truncate">{meta.author}</span>}
+      </span>
+    )}
+  </span>
+)
 
 const AutoloadView = ({
   items = [],
@@ -23,13 +46,16 @@ const AutoloadView = ({
   const repoContext = useRepository()
   const getRepoEntry = repoContext?.getRepoEntry
   const findRepoEntryById = repoContext?.findRepoEntryById
+  const { status: updateStatus, firmware } = useUpdates()
   const [subView, setSubView] = useState('list')
   const [localDelayModal, setLocalDelayModal] = useState(false)
   const showDelayModal = delayModalProp !== undefined ? delayModalProp : localDelayModal
   const setShowDelayModal = setDelayModalProp || setLocalDelayModal
   const [customDelay, setCustomDelay] = useState('')
+  const customDelayMs = parseDelay(customDelay)
+  const [startDraft, setStartDraft] = useState(null) // shown until the saved settings come back
   const [session] = useState(createAutoloadEditorSession)
-  const { initialized: isInitialized, enabled, list: autoloadList, error: saveError } =
+  const { initialized: isInitialized, enabled, list: autoloadList, saving, error: saveError } =
     useSyncExternalStore(session.subscribe, session.getSnapshot)
 
   useEffect(() => { session.setSave(onSaveConfig) }, [session, onSaveConfig])
@@ -62,16 +88,7 @@ const AutoloadView = ({
   }, [items, payloads, autoloadList])
 
   const getItemInfo = useCallback(
-    (key) => {
-      if (!key) return null
-      if (items && items.length > 0) {
-        const match = items.find(
-          (it) => it.slot === key || it.filename === key || it.path === key
-        )
-        if (match) return match
-      }
-      return null
-    },
+    (key) => (key && items?.find((it) => it.slot === key || it.filename === key || it.path === key)) || null,
     [items]
   )
 
@@ -87,25 +104,17 @@ const AutoloadView = ({
     return counts
   }, [items])
 
-  const resolveCardMeta = useCallback(
+  const updateBySlot = useMemo(() => {
+    const map = {}
+    for (const it of updateStatus?.items || []) if (it?.slot) map[it.slot] = it
+    return map
+  }, [updateStatus])
+
+  const resolveMeta = useCallback(
     (keyOrItem) => {
-      if (!keyOrItem) return null
       const item = typeof keyOrItem === 'object' ? keyOrItem : getItemInfo(keyOrItem)
       const rawKey = typeof keyOrItem === 'string' ? keyOrItem : (keyOrItem.slot || keyOrItem.filename || '')
-
       const parsed = parsePayloadName(item?.filename || rawKey)
-      if (parsed.isDelay) {
-        return {
-          isDelay: true,
-          displayName: t("autoload.delay_item", "Delay ({{seconds}}s)", { seconds: parsed.delaySeconds || 1 }),
-          version: null,
-          author: null,
-          icon: null,
-          sourceName: null,
-          iconName: 'Delay',
-        }
-      }
-
       const itemObj = item || {
         slot: rawKey,
         filename: rawKey.split('/').pop(),
@@ -113,18 +122,14 @@ const AutoloadView = ({
         kind: 'local',
       }
 
-      let displayName = itemObj.name || itemObj.filename || ''
-      let version = itemObj.version || null
-      let author = null
-      let icon = null
-      let sourceName = null
+      let displayName, version, author = null, icon = null, sourceName = null, repoMeta = null
 
       if (itemObj.kind === 'local') {
         displayName = itemObj.name || parsed.displayName
         version = itemObj.version || parsed.version
         sourceName = t("app.dashboard.other_source_badge", "Other Source")
       } else {
-        const repoMeta = (getRepoEntry && itemObj.source_url && itemObj.id)
+        repoMeta = (getRepoEntry && itemObj.source_url && itemObj.id)
           ? getRepoEntry(itemObj.source_url, itemObj.id)
           : (findRepoEntryById && itemObj.id ? findRepoEntryById(itemObj.id) : null)
         displayName = repoMeta?.name || itemObj.name || itemObj.id || itemObj.filename
@@ -140,10 +145,9 @@ const AutoloadView = ({
       }
 
       return {
-        isDelay: false,
-        slot: itemObj.slot || rawKey,
-        filename: itemObj.filename || rawKey,
-        displayName,
+        item,
+        repoMeta,
+        displayName: cleanDisplayName(displayName || rawKey, version),
         version,
         author,
         icon,
@@ -154,12 +158,10 @@ const AutoloadView = ({
     [getItemInfo, getRepoEntry, findRepoEntryById, idCounts, config, t]
   )
 
-  const handleToggle = val => session.edit({ enabled: val })
-
   const addPayload = (slotKey) => {
     const latest = session.getSnapshot().list
-    if (slotKey.toLowerCase().includes('kstuff') && latest.some(x => x.toLowerCase().includes('kstuff'))) {
-      onToast(t("autoload.conflict_kstuff", "Conflict: Multiple KStuff payloads detected."), 'error')
+    if (isKstuff(slotKey) && latest.some(isKstuff)) {
+      onToast(t("autoload.conflict_kstuff", "The sequence already has a kstuff. Remove that one first."), 'error')
       return
     }
     session.edit(state => ({ list: [...state.list, slotKey] }))
@@ -167,363 +169,241 @@ const AutoloadView = ({
   }
   const addDelay = (ms) => {
     session.edit(state => ({ list: [...state.list, `!${ms}`] }))
+    setCustomDelay('')
     setShowDelayModal(false)
     setSubView('list')
   }
-  const removePayload = index => session.edit(state => ({ list: state.list.filter((_, i) => i !== index) }))
+  const saveStartDelay = async seconds => {
+    setStartDraft(seconds)
+    let saved = false
+    try { saved = await onSaveConfig({ AUTOLOAD_DELAY: seconds }) === true } catch { /* falls back below */ }
+    if (!saved) setStartDraft(null)
+  }
+  // Rows are rebuilt when the order changes. Focus goes along with the entry, so pressing the same button again keeps moving it.
+  const listRef = useRef(null), focusRef = useRef(null)
+  useEffect(() => {
+    const target = focusRef.current
+    focusRef.current = null
+    if (!target) return
+    const row = listRef.current?.querySelector(`[data-entry="${Math.min(target.index, autoloadList.length - 1)}"]`)
+    const buttons = row ? [row.querySelector(`[data-control="${target.control}"]`), ...row.querySelectorAll('[data-control]')] : []
+    buttons.find(button => button && !button.disabled)?.focus()
+  }, [autoloadList])
+  const removePayload = index => {
+    focusRef.current = { index, control: 'remove' }
+    session.edit(state => ({ list: state.list.filter((_, i) => i !== index) }))
+  }
+  const insertDelayAfter = (index, token) => session.edit(state => {
+    if (state.list[index] !== token) return {}
+    focusRef.current = { index: index + 1, control: 'down' }
+    return { list: [...state.list.slice(0, index + 1), '!3000', ...state.list.slice(index + 1)] }
+  })
   const move = (index, direction) => session.edit(state => {
     const list = [...state.list], target = index + direction
     if (index < 0 || index >= list.length || target < 0 || target >= list.length) return {}
     ;[list[index], list[target]] = [list[target], list[index]]
+    focusRef.current = { index: target, control: direction < 0 ? 'up' : 'down' }
     return { list }
   })
-  const moveUp = index => move(index, -1)
-  const moveDown = index => move(index, 1)
-  const saveNotice = saveError && (
-    <div role="alert" className="p-3 text-red-400 flex items-center gap-4">
-      <span>{t("app.toasts.save_failed", "Save failed")}</span>
-      <button onClick={() => session.retry()} className="px-4 py-2 rounded-xl bg-white/10">
-        {t("active_processes.retry", "Retry")}
-      </button>
-    </div>
-  )
 
-  const renderAvailable = () => (
-    <div className="flex flex-col h-full min-h-0">
-      <div className="flex items-center justify-between shrink-0 h-11 mb-4">
-        <div className="flex items-center space-x-4">
-          {subView === 'add' && (
-            <button onClick={() => setSubView('list')} className="p-2 bg-white/5 rounded-xl border border-white/10 lg:hidden">
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-          )}
-          <h2 className="text-2xl md:text-3xl font-extrabold text-white tracking-tight">
-            {t("autoload.available_title", "Available Payloads")}
-          </h2>
-        </div>
-      </div>
-      <div className="glass-panel p-4 md:p-5 rounded-ps-3xl border-white/10 flex-1 overflow-hidden flex flex-col min-h-0">
-        <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar min-h-0 pb-2">
-          <div className="grid grid-cols-1 gap-2.5">
-            {availableSlots.map((item) => {
-              const meta = resolveCardMeta(item)
-              const isKstuff = (item.id || item.filename || item.slot || '').toLowerCase().includes('kstuff')
-              const hasKstuff = autoloadList.some((x) => x.toLowerCase().includes('kstuff'))
-              const isBlocked = isKstuff && hasKstuff
-
-              return (
-                <button
-                  key={item.slot}
-                  onClick={() => !isBlocked && addPayload(item.slot)}
-                  disabled={isBlocked}
-                  className={cn(
-                    "group glass-card pl-4 pr-3 py-2.5 rounded-ps-xl flex flex-col justify-center border transition-all text-left relative min-h-[72px] w-full",
-                    isBlocked
-                      ? "opacity-40 grayscale cursor-not-allowed border-white/5"
-                      : "border-white/5 hover:border-ps-blue hover:bg-ps-blue/5 focus:border-ps-blue focus:outline-none"
-                  )}
-                >
-                  <div className="flex items-center justify-between w-full z-10 my-auto">
-                    <div className="flex items-center gap-3.5 min-w-0 pr-2 flex-1">
-                      <PayloadIcon icon={meta?.icon} name={meta?.iconName} className="w-11 h-11 text-xl shrink-0" />
-                      <div className="min-w-0 flex-1 flex flex-col justify-center">
-                        <PayloadName
-                          path={meta?.filename || meta?.slot}
-                          version={meta?.version}
-                          hideVersion={true}
-                          displayName={meta?.displayName}
-                          className="text-white text-lg md:text-xl leading-snug"
-                          stacked={false}
-                        />
-                        <div className="flex items-center gap-2 mt-0.5">
-                          {meta?.version && (
-                            <span className="text-[10px] text-zinc-400 font-bold bg-white/10 px-1.5 py-0.5 rounded uppercase shrink-0 leading-none">
-                              {meta.version}
-                            </span>
-                          )}
-                          {meta?.author && (
-                            <div className="text-[10px] text-zinc-500 font-medium truncate leading-none">
-                              {meta.author}
-                            </div>
-                          )}
-                        </div>
-                        {meta?.sourceName && (
-                          <div className="flex items-center mt-0.5">
-                            <span className="inline-flex items-center gap-1 text-[10px] text-zinc-400 font-bold bg-white/10 px-1.5 py-0.5 rounded uppercase shrink-0 max-w-full select-none leading-none" title={meta.sourceName}>
-                              <Globe className="w-3 h-3 text-zinc-400 shrink-0" />
-                              <span className="truncate">{formatSourceTag(meta.sourceName)}</span>
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <ArrowRight className={cn(
-                        "w-5 h-5 transition-all shrink-0",
-                        isBlocked
-                          ? "text-zinc-800"
-                          : "text-zinc-500 group-hover:text-ps-blue group-hover:translate-x-1"
-                      )} />
-                    </div>
-                  </div>
-                  <div className="absolute inset-0 rounded-ps-xl bg-ps-blue/0 group-hover:bg-ps-blue/5 transition-colors z-0 pointer-events-none" />
-                </button>
-              )
-            })}
-            <div className="pt-2 border-t border-white/10 mt-1">
-              <button
-                onClick={() => setShowDelayModal(true)}
-                className="group glass-card pl-4 pr-3 py-2.5 rounded-ps-xl flex items-center justify-between border border-dashed border-white/20 hover:border-ps-blue hover:bg-ps-blue/5 focus:border-ps-blue focus:outline-none transition-all text-left relative min-h-[58px] w-full"
-              >
-                <div className="flex items-center gap-3.5 min-w-0 pr-2">
-                  <div className="w-10 h-10 text-lg shrink-0 rounded-xl flex items-center justify-center border border-ps-blue/30 bg-ps-blue/10 text-ps-blue">
-                    <Zap className="w-5 h-5" />
-                  </div>
-                  <span className="font-bold text-white uppercase tracking-tight text-base leading-none">
-                    {t("autoload.add_delay_btn", "Add Delay")}
-                  </span>
-                </div>
-                <ArrowRight className="w-5 h-5 text-zinc-500 group-hover:text-ps-blue group-hover:translate-x-1 transition-all shrink-0" />
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-
-  const renderSequence = () => (
-    <div className="flex flex-col h-full min-h-0">
-      <div className="flex items-center justify-between shrink-0 h-11 mb-4">
-        <h2 className="text-2xl md:text-3xl font-extrabold text-white tracking-tight">
-          {t("autoload.sequence_title_1", "Autoload")} <span className="text-ps-blue">{t("autoload.sequence_title_2", "Sequence")}</span>
-        </h2>
-        <button
-          onClick={() => handleToggle(false)}
-          className="px-3.5 py-1.5 rounded-xl font-black uppercase italic tracking-wider bg-red-600/10 text-red-500 border border-red-500/30 hover:bg-red-600 hover:text-white transition-all shadow-lg text-xs shrink-0"
-        >
-          {t("autoload.disable_btn", "Disable Autoload")}
-        </button>
-      </div>
-
-      <div className="glass-panel p-4 md:p-5 rounded-ps-3xl border-white/10 flex-1 overflow-hidden flex flex-col min-h-0">
-        <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 min-h-0 pb-2">
-          <div className="grid grid-cols-1 gap-2.5">
-            {autoloadList.map((p, i) => {
-              const meta = resolveCardMeta(p)
-              return (
-                <div
-                  key={`${p}-${i}`}
-                  className="group glass-card pl-4 pr-3 py-2.5 rounded-ps-xl flex flex-col justify-center border border-white/5 hover:border-ps-blue/40 focus-within:border-ps-blue transition-all text-left relative min-h-[72px]"
-                >
-                  <div className="flex items-center justify-between w-full z-10 my-auto">
-                    <div className="flex items-center gap-3.5 min-w-0 pr-2 flex-1">
-                      <div className="relative shrink-0">
-                        {meta?.isDelay ? (
-                          <div className="w-11 h-11 text-xl rounded-2xl flex items-center justify-center border border-ps-blue/30 bg-ps-blue/10 text-ps-blue">
-                            <Zap className="w-5 h-5" />
-                          </div>
-                        ) : (
-                          <PayloadIcon icon={meta?.icon} name={meta?.iconName} className="w-11 h-11 text-xl shrink-0" />
-                        )}
-                        <div className="absolute -top-1.5 -left-1.5 z-20 w-5 h-5 rounded-full bg-ps-blue border border-black/60 flex items-center justify-center text-[10px] font-black text-white shadow select-none">
-                          {i + 1}
-                        </div>
-                      </div>
-                      <div className="min-w-0 flex-1 flex flex-col justify-center">
-                        <PayloadName
-                          path={meta?.filename || p}
-                          version={meta?.version}
-                          hideVersion={true}
-                          hideIcon={meta?.isDelay}
-                          displayName={meta?.displayName}
-                          className="text-white text-lg md:text-xl leading-snug"
-                          stacked={false}
-                        />
-                        <div className="flex items-center gap-2 mt-0.5">
-                          {meta?.version && (
-                            <span className="text-[10px] text-zinc-400 font-bold bg-white/10 px-1.5 py-0.5 rounded uppercase shrink-0 leading-none">
-                              {meta.version}
-                            </span>
-                          )}
-                          {meta?.author && (
-                            <div className="text-[10px] text-zinc-500 font-medium truncate leading-none">
-                              {meta.author}
-                            </div>
-                          )}
-                        </div>
-                        {meta?.sourceName && (
-                          <div className="flex items-center mt-0.5">
-                            <span className="inline-flex items-center gap-1 text-[10px] text-zinc-400 font-bold bg-white/10 px-1.5 py-0.5 rounded uppercase shrink-0 max-w-full select-none leading-none" title={meta.sourceName}>
-                              <Globe className="w-3 h-3 text-zinc-400 shrink-0" />
-                              <span className="truncate">{formatSourceTag(meta.sourceName)}</span>
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0 z-20 ml-2">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          moveUp(i)
-                        }}
-                        disabled={i === 0}
-                        title={t("autoload.move_up", "Move Up")}
-                        className="p-1.5 bg-white/5 hover:bg-ps-blue focus:bg-ps-blue hover:text-white focus:text-white text-zinc-400 rounded-lg border border-white/5 hover:border-ps-blue focus:border-ps-blue transition-all disabled:opacity-20 disabled:pointer-events-none"
-                      >
-                        <ChevronUp className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          moveDown(i)
-                        }}
-                        disabled={i === autoloadList.length - 1}
-                        title={t("autoload.move_down", "Move Down")}
-                        className="p-1.5 bg-white/5 hover:bg-ps-blue focus:bg-ps-blue hover:text-white focus:text-white text-zinc-400 rounded-lg border border-white/5 hover:border-ps-blue focus:border-ps-blue transition-all disabled:opacity-20 disabled:pointer-events-none"
-                      >
-                        <ChevronDown className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          removePayload(i)
-                        }}
-                        title={t("autoload.remove", "Remove")}
-                        className="p-1.5 bg-white/5 hover:bg-red-600 focus:bg-red-600 hover:text-white focus:text-white text-zinc-400 hover:border-red-500 focus:border-red-500 rounded-lg border border-white/5 transition-all"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="absolute inset-0 rounded-ps-xl bg-ps-blue/0 group-hover:bg-ps-blue/5 transition-colors z-0 pointer-events-none" />
-                </div>
-              )
-            })}
-          </div>
-          {autoloadList.length === 0 && (
-            <div className="flex-1 flex flex-col items-center justify-center opacity-10 italic py-20">
-              <RefreshCw className="w-16 h-16 mb-4" />
-              <p className="text-2xl font-bold">{t("autoload.sequence_empty", "Sequence Empty")}</p>
-            </div>
-          )}
-
-          <div className={cn("pt-4 mt-2", isPS5 ? "hidden" : "lg:hidden")}>
-            <button
-              onClick={() => setSubView('add')}
-              className="w-full flex items-center justify-center space-x-4 p-6 bg-ps-blue/10 hover:bg-ps-blue text-ps-blue hover:text-white rounded-2xl border border-dashed border-ps-blue/30 hover:border-ps-blue transition-all group shadow-lg"
-            >
-              <Activity className="w-6 h-6" />
-              <span className="font-black italic text-xl uppercase tracking-tighter">{t("autoload.add_item_btn", "Add Item to Sequence")}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
+  // What the reader should know about one entry, worst first. The entry's stretch of the line takes its colour.
+  const noticesFor = (token, index, meta) => {
+    const notices = [], update = updateBySlot[meta.item?.slot]
+    if (!meta.item && items.length > 0 && !token.startsWith('/mnt/')) {
+      notices.push({ tone: 'fault', text: t('autoload.notice_missing', 'No longer on the console, so this entry will fail. Install it again or remove it here.') })
+    } else if (installedBuildUnsupported(update, meta.repoMeta, meta.item?.version)) {
+      notices.push({ tone: 'fault', text: firmware
+        ? t('autoload.notice_firmware', 'The installed build does not support firmware {{firmware}}.', { firmware })
+        : t('autoload.notice_firmware_unknown', "The installed build does not support this console's firmware.") })
+    }
+    if (loaderNeedsDelay(autoloadList, index, meta.item)) {
+      notices.push({ tone: 'held', fix: true, text: t('autoload.notice_elfldr', 'elfldr needs a few seconds before the next payload, or it can fail. Add a delay after it, or move it to the end.') })
+    }
+    if (update && ATTENTION_STATES.includes(update.state)) {
+      notices.push({ tone: 'held', quiet: true, text: update.latest
+        ? t('autoload.notice_update', 'Version {{version}} waits for you on the Updates page.', { version: update.latest })
+        : t('autoload.notice_update_open', 'An update waits for you on the Updates page.') })
+    }
+    return notices
+  }
 
   if (!isInitialized) {
     return (
-      <div role="status" className="flex-1 flex flex-col items-center justify-center gap-4 p-6 text-zinc-400">
-        <Loader2 aria-hidden="true" className="w-8 h-8 animate-spin text-ps-blue" />
+      <div role="status" className="flex-1 flex flex-col items-center justify-center p-6 text-lg text-dim">
+        <Loader2 aria-hidden="true" className="w-8 h-8 animate-spin text-light mb-4" />
         <span>{t("autoload.loading_config", "Loading autoload settings...")}</span>
       </div>
     )
   }
 
-  if (!enabled) {
-    return (
-      <div className="flex-1 flex flex-col items-center justify-center space-y-8 text-center p-6 md:p-12">
-        {saveNotice}
-        <div className="relative h-24 w-24 md:h-32 md:w-32 mx-auto">
-          <div className="absolute inset-0 bg-ps-blue/20 rounded-full" />
-          <div className="relative flex items-center justify-center h-full w-full bg-black/40 border border-white/10 rounded-3xl md:rounded-[2.5rem] shadow-2xl">
-            <RefreshCw className="w-10 h-10 md:w-16 md:h-16 text-ps-blue" />
-          </div>
-        </div>
-        <div className="space-y-3 md:space-y-4 px-4 max-w-2xl">
-          <h2 className="text-3xl md:text-5xl font-black text-white uppercase italic tracking-tighter">
-            {t("autoload.sequence_title_1", "Autoload")} <span className="text-ps-blue">{t("autoload.sequence_title_2", "Sequence")}</span>
-          </h2>
-          <p className="text-md md:text-xl text-zinc-400 font-medium leading-relaxed">
-            {t("autoload.enable_desc", "Chain multiple payloads to be executed automatically every time Payload Manager starts.")}
-          </p>
-        </div>
-        <button
-          onClick={() => handleToggle(true)}
-          className="px-8 md:px-12 py-5 md:py-6 bg-ps-blue text-white text-lg md:text-2xl font-extrabold rounded-2xl md:rounded-[1.5rem] hover:bg-ps-blue/80 transition-all transform active:scale-95 shadow-[0_0_40px_rgba(0,149,255,0.3)]"
-        >
-          {t("autoload.enable_btn", "Enable Autoload")}
-        </button>
-      </div>
-    )
-  }
+  const lit = enabled ? 'ok' : 'idle'
+  const startDelay = startDraft ?? (Number.isFinite(config?.AUTOLOAD_DELAY) ? config.AUTOLOAD_DELAY : 5)
+  const startDelays = START_DELAYS.includes(startDelay) ? START_DELAYS : [...START_DELAYS, startDelay].sort((a, b) => a - b)
+  const hasKstuff = autoloadList.some(isKstuff)
+  let position = 0
+
+  const controls = (index, name) => (
+    <div className="flex shrink-0 self-center ml-3 space-x-1.5 md:space-x-2" role="group" aria-label={name}>
+      <IconButton data-control="up" icon={ArrowUp} label={t("autoload.move_up", "Move up")} onClick={() => move(index, -1)} disabled={index === 0} className="w-10 lg:w-12 disabled:opacity-25" />
+      <IconButton data-control="down" icon={ArrowDown} label={t("autoload.move_down", "Move down")} onClick={() => move(index, 1)} disabled={index === autoloadList.length - 1} className="w-10 lg:w-12 disabled:opacity-25" />
+      <IconButton data-control="remove" icon={Trash2} label={t("autoload.remove", "Remove")} onClick={() => removePayload(index)} look="danger" className="w-10 lg:w-12" />
+    </div>
+  )
 
   return (
-    <div className="h-full flex flex-col min-h-0">
-      {saveNotice}
-      <div className="flex-1 flex flex-col min-h-0">
-        <div className={cn(
-          "gap-8 h-full min-h-0",
-          isPS5 ? "grid grid-cols-2" : "hidden lg:grid lg:grid-cols-2"
-        )}>
-          {renderAvailable()}
-          {renderSequence()}
+    <div className="md:h-full flex flex-col min-h-0">
+      <PageHeader
+        title={t("autoload.title", "Autoload")}
+        actions={
+          <div className="flex items-center min-h-[3rem]">
+            {saving && <Status tone="working" className="hidden sm:inline-flex mr-6">{t("autoload.saving", "Saving")}</Status>}
+            <span className="hidden sm:inline mr-3 text-lg text-dim" aria-hidden="true">{enabled ? t("autoload.state_on", "On") : t("autoload.state_off", "Off")}</span>
+            <Toggle value={enabled} onChange={value => session.edit({ enabled: value })} label={t("autoload.title", "Autoload")} />
+          </div>
+        }
+      />
+      {/* Outside the header, so the switch stays next to the title on a phone. */}
+      <p className="shrink-0 -mt-5 mb-8 text-lg leading-snug text-dim max-w-[70ch]">
+        {enabled
+          ? t("autoload.enable_desc", "These payloads load one after another every time Payload Manager starts.")
+          : t("autoload.off_desc", "Autoload is off. Your sequence is kept, but nothing loads when Payload Manager starts.")}
+      </p>
+
+      {saveError && (
+        <div role="alert" className="panel shrink-0 -mt-3 mb-6 px-5 py-3 flex flex-wrap items-center justify-between">
+          <Status tone="fault" className="mr-4 my-1">{t("autoload.save_failed", "Your last change is not saved yet.")}</Status>
+          <Button small onClick={() => session.retry()}>{t("active_processes.retry", "Retry")}</Button>
         </div>
-        <div className={cn(
-          "h-full flex flex-col min-h-0",
-          isPS5 ? "hidden" : "lg:hidden"
-        )}>
-          {subView === 'list' ? renderSequence() : renderAvailable()}
-        </div>
+      )}
+
+      <div className="md:flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,6fr)_minmax(0,5fr)] lg:gap-x-12">
+        <section className={cn('flex-col min-h-0 min-w-0', subView === 'add' ? 'hidden lg:flex' : 'flex')}>
+          <div className="flex items-center justify-between shrink-0 min-h-[3rem] mb-3 md:pr-3">
+            <h3 className="text-2xl leading-tight">{t("autoload.sequence_title", "Sequence")}</h3>
+            <Button small icon={Plus} className="lg:hidden" onClick={() => setSubView('add')}>{t("autoload.add_item_btn", "Add to sequence")}</Button>
+          </div>
+          <div ref={listRef} className="flex-1 min-h-0 md:overflow-y-auto md:pr-3">
+            <div className="flex min-h-[4rem]">
+              <LightTrack className="ml-8 md:ml-12" tone={lit} fill={enabled ? 1 : 0} />
+              <label className="flex flex-wrap items-center flex-1 min-w-0 pl-4 md:pl-6 pb-3">
+                <span className="text-lg text-dim mr-3">{t("autoload.start_delay", "Start delay")}</span>
+                <select data-start-delay className="field text-lg" value={startDelay} onChange={e => saveStartDelay(Number(e.target.value))}>
+                  {startDelays.map(s => <option key={s} value={s}>{s ? t("autoload.seconds", "{{seconds}} s", { seconds: s }) : t("autoload.no_delay", "None")}</option>)}
+                </select>
+              </label>
+            </div>
+            {autoloadList.map((token, i) => {
+              if (isDelayToken(token)) {
+                const label = t("autoload.delay_item", "{{seconds}} s delay", { seconds: Number(token.slice(1)) / 1000 })
+                return (
+                  <div key={`${token}-${i}`} data-entry={i} className="flex min-h-[3.75rem]">
+                    <LightTrack className="ml-8 md:ml-12" tone={lit} fill={enabled ? 1 : 0} />
+                    <div className="flex items-center flex-1 min-w-0 py-1.5 pl-4 md:pl-6">
+                      <Timer className="w-6 h-6 text-faint shrink-0 hidden lg:block mx-3" strokeWidth={1.75} />
+                      <span className="flex-1 min-w-0 lg:ml-4 text-lg text-dim truncate">{label}</span>
+                      {controls(i, label)}
+                    </div>
+                  </div>
+                )
+              }
+              position++
+              const meta = resolveMeta(token), notices = noticesFor(token, i, meta)
+              return (
+                <div key={`${token}-${i}`} data-entry={i} className="flex min-h-[4.75rem]">
+                  <span className={cn('w-8 md:w-12 h-14 mt-2.5 pr-2 md:pr-4 shrink-0 flex items-center justify-end font-display font-bold tabular-nums text-xl md:text-2xl', enabled ? 'text-fg' : 'text-faint')}>{position}</span>
+                  <LightTrack tone={enabled ? notices[0]?.tone || 'ok' : 'idle'} fill={enabled ? 1 : 0} />
+                  <div className="flex-1 min-w-0 py-2.5 pl-4 md:pl-6">
+                    <div className="flex items-center min-h-[3.5rem]">
+                      <PayloadIcon icon={meta.icon} name={meta.iconName} className="hidden lg:flex w-12 h-12 !rounded-control mr-4" />
+                      <PayloadText meta={meta} />
+                      {controls(i, meta.displayName)}
+                    </div>
+                    {notices.map(notice => (
+                      <div key={notice.text} data-notice={notice.tone} className="mt-2 lg:ml-16 flex flex-wrap items-center">
+                        <p className={cn('text-base leading-snug max-w-[58ch] mr-4', notice.quiet ? 'text-dim' : notice.tone === 'fault' ? 'text-fault' : 'text-held')}>{notice.text}</p>
+                        {notice.fix && <Button small className="mt-1.5 mb-1" onClick={() => insertDelayAfter(i, token)}>{t("autoload.add_delay_after", "Add 3 s delay")}</Button>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )
+            })}
+            {autoloadList.length === 0 && (
+              <div className="pt-4">
+                <EmptyState icon={ListOrdered} title={t("autoload.sequence_empty", "Nothing loads yet")}>
+                  {t("autoload.sequence_empty_desc", "Add the payloads you want after every start, in the order they should load.")}
+                </EmptyState>
+              </div>
+            )}
+          </div>
+        </section>
+
+        <section className={cn('flex-col min-h-0 min-w-0', subView === 'add' ? 'flex' : 'hidden lg:flex')}>
+          <div className="flex items-center justify-between shrink-0 min-h-[3rem] mb-3 md:pr-3">
+            <div className="flex items-center min-w-0">
+              <IconButton icon={ArrowLeft} label={t("autoload.back_to_sequence", "Back to sequence")} onClick={() => setSubView('list')} className="mr-4 lg:hidden" />
+              <h3 className="text-2xl leading-tight min-w-0">{t("autoload.available_title", "Available payloads")}</h3>
+            </div>
+            <Button small icon={Timer} className="ml-3 shrink-0" onClick={() => setShowDelayModal(true)}>{t("autoload.add_delay_btn", "Add delay")}</Button>
+          </div>
+          <div className="flex-1 min-h-0 md:overflow-y-auto md:pr-3 space-y-2">
+            {availableSlots.map((item) => {
+              const meta = resolveMeta(item)
+              const blocked = hasKstuff && isKstuff(item.id || item.filename || item.slot)
+              return (
+                <button
+                  key={item.slot}
+                  type="button"
+                  onClick={() => addPayload(item.slot)}
+                  disabled={blocked}
+                  className="plate bg-bay border border-transparent rounded-tile w-full min-h-[4.5rem] px-4 py-2.5 flex items-center text-left"
+                >
+                  <PayloadIcon icon={meta.icon} name={meta.iconName} className={cn('w-11 h-11 md:w-12 md:h-12 !rounded-control mr-4', blocked && 'opacity-40')} />
+                  <span className="block flex-1 min-w-0">
+                    <PayloadText meta={meta} className={blocked ? 'text-dim' : ''} />
+                    {blocked && <span className="block mt-1 text-base leading-snug text-dim">{t("autoload.conflict_kstuff", "The sequence already has a kstuff. Remove that one first.")}</span>}
+                  </span>
+                  {!blocked && <Plus aria-hidden="true" className="w-6 h-6 ml-4 text-dim shrink-0" />}
+                </button>
+              )
+            })}
+            {availableSlots.length === 0 && (
+              <p className="panel px-5 py-6 text-lg text-dim">{t("autoload.available_empty", "Every installed payload is in the sequence.")}</p>
+            )}
+          </div>
+        </section>
       </div>
 
       <Modal
         show={showDelayModal}
-        title={t("autoload.delay_modal.title", "Configure Delay")}
+        title={t("autoload.delay_modal.title", "Add a delay")}
         onClose={() => setShowDelayModal(false)}
-        footer={
-          <button
-            onClick={() => setShowDelayModal(false)}
-            className="w-full py-4 bg-white/5 hover:bg-white/10 text-white rounded-2xl font-bold uppercase tracking-tight transition-all"
-          >
-            {t("autoload.delay_modal.cancel", "Cancel")}
-          </button>
-        }
+        footer={<Button onClick={() => setShowDelayModal(false)}>{t("autoload.delay_modal.cancel", "Cancel")}</Button>}
       >
-        <div className="space-y-6 md:space-y-8">
-          <div className="grid grid-cols-3 gap-3 md:gap-4">
-            {[1, 3, 5].map(s => (
-              <button
-                key={s}
-                onClick={() => addDelay(s * 1000)}
-                className="py-4 md:py-6 bg-ps-blue/20 hover:bg-ps-blue border border-ps-blue/30 text-white rounded-2xl font-black text-xl md:text-2xl transition-all shadow-lg"
-              >
-                {s}s
-              </button>
-            ))}
-          </div>
-
-          <div className="space-y-3 md:space-y-4">
-            <p className="label-caps !text-zinc-500 text-sm md:text-base">{t("autoload.delay_modal.custom_delay_label", "Custom Delay (ms)")}</p>
-            <div className="flex flex-col sm:flex-row gap-3">
-              <input
-                type="number"
-                placeholder={t("autoload.delay_modal.placeholder", "e.g. 2500")}
-                value={customDelay}
-                onChange={(e) => setCustomDelay(e.target.value)}
-                className="flex-1 bg-white/5 border border-white/10 rounded-2xl p-4 md:p-5 text-white font-mono text-xl md:text-2xl focus:border-ps-blue outline-none transition-all"
-              />
-              <button
-                onClick={() => customDelay && addDelay(parseInt(customDelay))}
-                className="py-4 md:py-0 px-8 md:px-10 bg-ps-blue text-white rounded-2xl font-black uppercase italic tracking-tighter text-lg md:text-xl shadow-2xl hover:bg-ps-blue/80 transition-all shrink-0"
-              >
-                {t("autoload.delay_modal.add_btn", "Add")}
-              </button>
-            </div>
-          </div>
+        <p className="mb-5">{t("autoload.delay_modal.desc", "The next payload waits this long. The delay goes to the end of the sequence.")}</p>
+        <div className="grid grid-cols-3 gap-3">
+          {[1, 3, 5].map(s => (
+            <Button key={s} onClick={() => addDelay(s * 1000)} className="min-h-[4.5rem] text-3xl">
+              {t("autoload.seconds", "{{seconds}} s", { seconds: s })}
+            </Button>
+          ))}
         </div>
+        <form className="mt-6" onSubmit={e => { e.preventDefault(); if (customDelayMs) addDelay(customDelayMs) }}>
+          <label className="block text-base font-semibold text-fg mb-2" htmlFor="autoload-custom-delay">{t("autoload.delay_modal.custom_delay_label", "Other delay in milliseconds")}</label>
+          <div className="flex">
+            <input
+              id="autoload-custom-delay"
+              type="number"
+              min="1"
+              max="3600000"
+              placeholder={t("autoload.delay_modal.placeholder", "e.g. 2500")}
+              value={customDelay}
+              onChange={(e) => setCustomDelay(e.target.value)}
+              className="field flex-1 min-w-0 text-xl"
+            />
+            <Button type="submit" look="primary" className="ml-3" disabled={!customDelayMs}>{t("autoload.delay_modal.add_btn", "Add")}</Button>
+          </div>
+        </form>
       </Modal>
     </div>
   )
