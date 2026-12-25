@@ -1,6 +1,7 @@
 #ifndef UPDATER_H
 #define UPDATER_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
 /* Automatic payload updates.
@@ -41,5 +42,17 @@ int updater_apply(const char *slot_key, char *out_json, size_t size);
 int updater_rollback(const char *slot_key, char *out_json, size_t size);
 /* Never install this exact version automatically again. */
 int updater_skip_version(const char *slot_key, const char *version);
+/* Make a slot follow only this GitHub repository ("owner/repo") and asset
+ * pattern from now on, after the user installed a release from it. A saved
+ * policy is kept; a skipped version is not. 0 or -1. */
+int updater_pin_slot(const char *slot_key, const char *repo, const char *asset, bool prerelease);
+/* Slots whose settings pin them to this repository, installed or not. The
+ * caller frees *out. 0 or -1. */
+typedef struct UpdaterPin { char slot[128], asset[128]; } UpdaterPin;
+int updater_pinned_slots(const char *repo, UpdaterPin **out, size_t *count);
+
+/* Whether a file can be a PS5 payload: every download passes this before it is
+ * stored. filename decides whether it must be an ELF. */
+int payload_file_sane(const char *path, const char *filename);
 
 #endif

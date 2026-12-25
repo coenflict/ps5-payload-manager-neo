@@ -14,6 +14,7 @@
 #include "slot.h"
 #include "log_server.h"
 #include "updater.h"
+#include "github_install.h"
 #include "boot_guard.h"
 #include "payload_api.h"
 
@@ -146,6 +147,18 @@ int updater_check_now(void) { test_mutation_calls++; return 0; }
 int updater_settings_json(const char *data) {
     test_mutation_calls++; test_post_size = strlen(data);
     return strcmp(data, "invalid_test") == 0 ? CONFIG_INVALID : 0;
+}
+int github_inspect_json(const char *repo, int prerelease, char *out, size_t size) {
+    if (test_json_failure) { out[0] = 0; return -1; }
+    snprintf(out, size, "{\"ok\":%s,\"repo\":\"%s\",\"prerelease\":%s}", repo ? "true" : "false", repo ? repo : "",
+             prerelease ? "true" : "false");
+    return repo ? 0 : -1;
+}
+int github_install_json(const char *request, char *out, size_t size) {
+    test_mutation_calls++; test_post_size = strlen(request);
+    int bad = !strcmp(request, "invalid_test");
+    json(out, size, bad ? "{\"ok\":false,\"message\":\"stub\"}" : "{\"ok\":true,\"slot\":\"local/test\"}");
+    return bad ? -1 : 0;
 }
 int updater_apply(const char *slot, char *out, size_t size) {
     test_mutation_calls++; json(out, size, "{\"ok\":false,\"message\":\"stub\"}"); return slot ? 0 : -1;

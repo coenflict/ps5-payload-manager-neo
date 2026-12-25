@@ -216,7 +216,7 @@ def security_tests(port, storage, legacy=False):
               "/repository_cache_clear", "/repository_install?id=test", "/sources_add?url=http://example.invalid",
               "/sources_remove?index=1", "/usb_move_perform?path=/mnt/usb0/test.elf",
               "/manage:delete?slot=local/test", "/loadpayload:missing.elf",
-              "/set_config", "/sources_set", "/manage:upload?filename=policy.elf",
+              "/set_config", "/sources_set", "/github_install", "/manage:upload?filename=policy.elf",
               "/api/v1/update?id=test", "/api/v1/launch?slot=local%2Ftest", "/shutdown"]
     for route in routes:
         for method, headers, expected in [
@@ -240,7 +240,19 @@ def security_tests(port, storage, legacy=False):
         before = state()
         assert request("POST", "/abort", headers={"Origin": bad, "X-PLDMGR-Request": "1"})[0] == 403
         assert state() == before
-    for route in ["/list_payloads", "/get_config", "/sources_list", "/history_list"]:
+    # Installing from GitHub takes its request from the body; inspecting is a read.
+    before = state()
+    status, headers, body = request("POST", "/github_install", '{"repo":"a/b"}', {"Origin": own})
+    assert status == 200 and json.loads(body) == {"ok": True, "slot": "local/test"}, body
+    assert headers["Content-Type"] == "application/json" and state()["mutations"] == before["mutations"] + 1
+    assert request("POST", "/github_install", "", {"Origin": own})[0] == 400
+    status, _, body = request("POST", "/github_install", "invalid_test", {"Origin": own})
+    assert status == 400 and json.loads(body)["message"] == "stub", body
+    before = state()
+    status, _, body = request("GET", "/github_inspect?repo=owner%2Frepo&prerelease=1")
+    assert status == 200 and json.loads(body) == {"ok": True, "repo": "owner/repo", "prerelease": True}, body
+    assert request("GET", "/github_inspect")[0] == 400 and state() == before
+    for route in ["/list_payloads", "/get_config", "/sources_list", "/history_list", "/github_inspect?repo=a/b"]:
         before = state()
         status, headers, _ = request("GET", route, headers={"Origin": "http://evil.invalid"})
         assert status == 200 and "Access-Control-Allow-Origin" not in headers

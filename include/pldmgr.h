@@ -43,6 +43,8 @@
 #define ROUTE_UPDATES_APPLY "/updates_apply"
 #define ROUTE_UPDATES_ROLLBACK "/updates_rollback"
 #define ROUTE_UPDATES_SETTINGS "/updates_settings"
+#define ROUTE_GITHUB_INSPECT "/github_inspect"
+#define ROUTE_GITHUB_INSTALL "/github_install"
 
 /* Payload Manager Neo: a fork of PS5 Payload Manager by PLK. */
 #define PRODUCT_NAME "Payload Manager Neo"
