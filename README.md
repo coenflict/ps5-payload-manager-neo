@@ -31,17 +31,23 @@
   the installed version is launched.
 - **Verified downloads.** Updates must match the published SHA-256 checksum and
   be real PS5 (x86-64 ELF) payloads.
+- **Knows your firmware.** A release that isn't for your console's firmware is
+  never installed by itself, and kernel payloads such as kstuff wait for your
+  approval by default.
+- **Follows the source you choose.** Pin a payload to one repository, for
+  example a 14.23 build of kstuff, and the catalog can't replace it. Add new
+  payloads straight from a GitHub release.
 - **Control per payload.** *Safe* (major versions need your approval),
-  *Automatic*, *Notify only* or *Off*; prereleases only when you opt in; your
-  own upstream repository and release-file pattern when needed.
+  *Automatic*, *Notify only* or *Off*; prereleases only when you opt in.
 - **Rollback and crash guard.** The previous version is kept for one-click
   restore. If an updated payload was being launched when the console went down,
   the next start restores the previous version automatically.
 - **Keeps itself up to date — as Neo.** Neo updates only from Neo's own
   releases. It never switches to the original Payload Manager or another fork,
   and skips a new build that fails to start.
-- **Automatic Updates screen** in Settings, showing what was checked, updated,
-  held back or failed.
+- **Made for the couch.** A console-inspired interface with large text and
+  controls, an Updates page that shows what waits for you, and the next start at
+  a glance.
 
 All details are in [AUTO_UPDATES.md](AUTO_UPDATES.md).
 
@@ -99,6 +105,7 @@ The **Autoload** tab runs a sequence of payloads every time Payload Manager star
 
 - [AUTO_UPDATES.md](AUTO_UPDATES.md) — Neo's automatic updates, setup and limitations
 - [CUSTOM_REPOSITORIES.md](CUSTOM_REPOSITORIES.md) — hosting your own payload catalog
+- [PAYLOAD_API.md](PAYLOAD_API.md) — HTTP API for other payloads
 - [TRANSLATIONS.md](TRANSLATIONS.md) — languages and translation help
 - [DEVELOPMENT.md](DEVELOPMENT.md) — building, testing and deploying
 - [CHANGELOG.md](CHANGELOG.md) — Neo releases and the original project's history

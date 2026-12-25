@@ -30,7 +30,9 @@ WebKit Autoloader ─► jailbreak ─► Payload Manager Neo
 1. **Crash check.** If the previous boot stopped while an *updated* payload was
    being launched (or within 90 seconds after the sequence finished), that
    payload is restored to its previous version and the failing version is
-   skipped from then on. Payloads that were not updated are never touched.
+   skipped from then on. This also covers an update installed by hand in an
+   earlier session that is launched for the first time. Payloads that were not
+   updated are never touched.
 2. **Manager handoff.** If a newer build from this manager's own release
    channel was downloaded earlier, the manager hands off to it (see
    [Self-updates](#payload-manager-self-updates)).
@@ -49,8 +51,10 @@ answer without any request.
 
 ## Where versions come from
 
-For each payload Neo compares two sources and takes the highest
-acceptable version:
+A payload without its own repository setting is compared against two sources,
+and the highest acceptable version wins. A payload that
+[follows its own repository](#following-one-repository-pinning) uses only that
+repository.
 
 | Source | How it is found | Integrity |
 | --- | --- | --- |
@@ -59,9 +63,12 @@ acceptable version:
 
 This makes updates *upstream-first*: a new release is picked up directly from
 its maintainer even before the curated mirror updates, while the mirror still
-covers payloads whose upstream ships an archive (for example a `.zip`) or no
-checksum. When the upstream download fails or fails verification, the catalog
+covers payloads whose upstream publishes no checksum. When the upstream download fails or fails verification, the catalog
 copy is tried next if it is also newer.
+
+A release that ships only a `.zip` works too, as long as the archive holds a
+single payload or the catalog names the file (`extract_file`). The archive is
+verified first, then the payload inside it.
 
 Every download is then checked again before it is installed:
 
@@ -80,35 +87,70 @@ minute instead of costing one timeout per payload.
 
 ## Choosing what gets installed
 
-Open **Settings → Automatic Updates**. Each installed payload has a policy:
+Open **Updates**. Each installed payload has a policy:
 
 | Policy | Behaviour |
 | --- | --- |
-| **Safe** (default) | Installs new versions automatically, but a change of the major version (`1.x` → `2.0`) waits for your approval. |
+| **Safe** (default for most payloads) | Installs new versions automatically, but a change of the major version (`1.x` → `2.0`) waits for your approval. |
 | **Automatic** | Installs every newer verified version. |
-| **Notify only** | Shows available versions; you install them with one click. |
+| **Notify only** (default for kernel payloads) | Shows available versions; you install them with one click. |
 | **Off** | Never checked. |
 
-Further protections:
+Kernel payloads such as kstuff, etaHEN and Linux loaders default to *Notify
+only*, because a build that doesn't match your firmware can panic the console.
+A policy you saved yourself is always kept.
+
+### Firmware support
+
+Neo reads the console's firmware and compares it with what a release says it
+supports. The release's own notes count most, then the catalog's `fw_min` and
+`fw_max` fields, then the catalog description (for example "FW 1.00-13.60").
+
+- **Not for your firmware:** never installed automatically, whatever the
+  policy. You can still install it by hand after a warning.
+- **Unknown:** ordinary payloads follow their policy. Kernel payloads wait for
+  your approval, unless you chose *Automatic* yourself for a payload that
+  follows its own repository.
+- **Supported:** the policy decides. Support for your firmware never skips the
+  checksum or an approval.
+
+Maintainers write this in many ways, so a missing or unclear statement counts
+as unknown, not as supported.
+
+### Following one repository (pinning)
+
+On firmware 14.xx the working build of a payload often comes from somebody
+else than the catalog's. Under **Updates → the payload → Follow a repository**
+you enter `owner/repo` or a GitHub address. From then on:
+
+- only that repository counts. The catalog is not compared and not used as a
+  fallback, so a higher version number there can't replace your build;
+- if the installed build came from somewhere else, the repository's newest
+  release is offered as a *switch*. It is never installed by itself, and it is
+  offered even if its version number is lower. If your file is identical to one
+  of that repository's releases, Neo recognises it and only records the version;
+- the newest release is the one published last, not the one with the highest
+  number. Tags with typing errors don't win that way.
+
+**Example: kstuff on 14.23.** The catalog's kstuff-ng 1.05 is for firmware up to
+13.60. The 14.23 build is published at `Fenix46/kstuff-ng-14.23` with lower
+version numbers. Add it with **Get Payloads → Add from GitHub** (or upload
+the ELF and let it follow that repository), and Neo keeps you on that line.
+
+### Further protections
 
 - **Stable only.** Releases flagged as prerelease, and tags containing words
   such as `alpha`, `beta`, `rc`, `pre`, `dev`, `test` or `nightly`, are ignored
-  unless you tick *Include prereleases* for that payload — or you already run a
-  prerelease of it. Version suffixes like `2.5B` are not treated as prereleases.
+  unless you include prereleases for that payload, or already run a prerelease
+  of it. Version suffixes like `2.5B` are not treated as prereleases.
 - **Restore.** *Restore vX* swaps the previous version back in. The version you
   restored away from is skipped until you click *Allow again* or a newer
   version appears.
-- **Approval.** *Install vX* installs a version that a policy held back.
-- **Advanced.** Override the upstream repository (`owner/repo` or a release
-  URL) and the asset pattern, allow prereleases, or allow releases that publish
-  no checksum. Uploaded payloads (not installed from a catalog) can be tracked
-  this way too.
-
-Firmware compatibility is not published in a machine-readable way by any
-payload, so it cannot be checked automatically. For firmware-sensitive kernel
-payloads (kstuff, etaHEN, Linux loaders) the *Safe* default plus the crash
-guard is a sensible baseline; use *Notify only* if you prefer to read release
-notes before every update.
+- **Every way of installing is covered.** Updates from the Updates page, from
+  Get Payloads and through the [Payload API](PAYLOAD_API.md) all keep the
+  replaced version and are watched by the crash check at the next start. The
+  Payload API can't install something these rules hold back; it answers with
+  the error `held`.
 
 ## Payload Manager self-updates
 
@@ -195,11 +237,11 @@ Launch WebKit Autoloader again: Neo now starts instead of the original. Open
 `http://<PS5-IP>:8084` and:
 
 - install your payloads from **Get Payloads**, so each one knows its source;
-  replace payloads you uploaded manually, or set their upstream repository
-  under *Automatic Updates → Advanced*;
+  payloads you uploaded yourself can follow a repository, see
+  [Following one repository](#following-one-repository-pinning);
 - put them in order under **Autoload** (delays such as `!4000` still work)
   and enable it;
-- review the policies under **Settings → Automatic Updates**.
+- review the policies under **Updates**.
 
 Your existing payloads, autoload list and settings carry over: Neo uses the same
 storage as the original.
@@ -221,15 +263,17 @@ its `autoload.txt`).
   compile and link against the PS5 SDK libc without warnings, but it has not run
   on a console yet. Watch the first boots once in **Settings → Open Log Viewer**
   (`[Updater]`, `[Autoload]`, `[BootGuard]`, `[Channel]` lines).
-- **Archives.** Upstream assets packed as `.zip`/`.7z` are not extracted; those
-  payloads update through the catalog.
+- **Archives.** Only `.zip` files that contain one payload are unpacked. Apps
+  that consist of several files, and `.7z` or `.rar` archives, are not.
+- **Firmware statements are other people's text.** Neo can only act on what a
+  release or catalog says. It can't test whether a build works on your console.
 - **Checksums.** Assets uploaded to GitHub before mid-2025 and most non-GitHub
   forges publish no SHA-256 digest; such releases are only installed when you
   allow it for that payload, otherwise the catalog's verified copy is used.
 - **Ambiguous assets.** If a release contains several files matching the
   pattern and none of them is exactly the release tag substituted into it, the
-  release is skipped rather than guessed. Set an asset pattern under
-  *Advanced* to choose.
+  release is skipped rather than guessed. Set a file name pattern for that
+  payload to choose.
 - **Crash detection is a heuristic.** Turning the console off within 90 seconds
   after an autoload that installed updates looks like a crash and restores the
   previous versions of those payloads (and skips the new versions until you
@@ -257,8 +301,10 @@ its `autoload.txt`).
 | --- | --- | --- |
 | `/updates_status` | GET | Settings, manager channel and per-payload state |
 | `/updates_check` | POST | Start a manual check (fresh conditional requests) |
-| `/updates_apply?slot=` | POST | Install the available version now |
+| `/updates_apply?slot=[&force=1]` | POST | Install the available version now; `force=1` is needed for a release that doesn't support the console's firmware |
 | `/updates_rollback?slot=` | POST | Restore the previous version and skip the replaced one |
+| `/github_inspect?repo=[&prerelease=1]` | GET | Newest release of a GitHub repository, its files and firmware support |
+| `/github_install` | POST | Install a file of that release as a tracked payload: `{repo, asset, prerelease, force}` |
 | `/updates_settings` | POST | Partial JSON update: `enabled`, `budget` (0–300 s), `self_update`, `payloads: {"<slot>": {policy, prerelease, unverified, repo, asset, skip} \| null}` |
 
 The POST routes follow the same origin/marker policy as all other actions.
